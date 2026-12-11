@@ -1,6 +1,5 @@
 package dev.brahmkshatriya.echo.extension.utils
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -18,9 +17,12 @@ object RetryUtils {
         var currentDelay = initialDelay
         repeat(maxRetries - 1) { attempt ->
             try {
-                return block()
+                throwIfCancelled()
+                val value = block()
+                throwIfCancelled()
+                return value
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
+                throwIfCancelled(e)
                 
                 if (!isRetriableError(e)) {
                     println("Non-retriable error, not retrying: ${e.message}")
@@ -32,7 +34,10 @@ object RetryUtils {
                 currentDelay = (currentDelay * factor).toLong().coerceAtMost(maxDelay)
             }
         }
-        return block()
+        throwIfCancelled()
+        val value = block()
+        throwIfCancelled()
+        return value
     }
     
     private fun isRetriableError(e: Exception): Boolean = when {

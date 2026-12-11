@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.3"
+    private const val VERSION = "v1.0.0-dev.4"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -114,6 +114,9 @@ internal object YouTubeDiagnostics {
         }
     }
     fun errorType(error: Throwable): String {
+        val cancellation = dev.brahmkshatriya.echo.extension.utils.cancellationCause(error)
+        if (cancellation is TimeoutCancellationException) return "TIMEOUT_CANCELLED"
+        if (cancellation != null) return "CANCELLED"
         var e: Throwable? = error
         var fallback = "ERROR EXTRACTOR"
         repeat(8) {
@@ -160,13 +163,14 @@ internal object YouTubeDiagnostics {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 3")
+        appendLine("Diagnostics schema: 4")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
         appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Recovery: not implemented")
+        appendLine("Smart Cancellation Handling: enabled")
         appendLine("Smart Search Cache: enabled")
         appendLine("Search cache policy: 64 entries / 1200 items / 32 shared flights; TTL 90s / empty 10s")
         appendLine("Search cache hits: ${counters["search.cache.HIT"] ?: 0}")
@@ -192,6 +196,9 @@ internal object YouTubeDiagnostics {
         appendLine("Metadata track requests: ${counters["metadata.track.started"] ?: 0}")
         appendLine("Stream resolution requests: ${counters["stream.resolve.started"] ?: 0}")
         appendLine("Stream resolution successes: ${counters["stream.resolve.OK"] ?: 0}")
+        appendLine("Stream resolution cancellations: ${counters["stream.resolve.CANCELLED"] ?: 0}")
+        appendLine("Stream resolution timeout cancellations: ${counters["stream.resolve.TIMEOUT_CANCELLED"] ?: 0}")
+        appendLine("Stream resolution errors: ${counters.entries.filter { it.key.startsWith("stream.resolve.ERROR") }.sumOf { it.value }}")
         appendLine("Stream resolution recoveries: $recoveries")
         appendLine("Playing signals: $signals")
         appendLine("Active observations: $active")
@@ -209,6 +216,7 @@ internal object YouTubeDiagnostics {
         appendLine("Track and query references are session-local and bounded; no raw identifiers or search text in report.")
         appendLine("Search endpoint timing includes API response and parsing; tab timing includes conversion and aggregation.")
         appendLine("TIMEOUT_CANCELLED does not identify which layer initiated the timeout.")
+        appendLine("CANCELLED does not identify whether the user, host or another caller initiated cancellation.")
         appendLine("Search API counters describe actual remote calls, not cached results or shared consumers.")
         appendLine("A cancelled consumer may leave a shared call running for other consumers.")
         appendLine("Cache counters are session-local; completed cache entries may predate diagnostics activation.")

@@ -1,5 +1,8 @@
 package dev.brahmkshatriya.echo.extension
 
+import dev.brahmkshatriya.echo.extension.utils.streamResult
+import dev.brahmkshatriya.echo.extension.utils.throwIfCancelled
+
 import dev.toastbits.ytmkt.model.external.YoutubeVideoFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -82,7 +85,7 @@ class RealNewPipeVideoFormatsEndpoint {
     suspend fun getSeparateStreams(
         videoId: String,
         maxQuality: Int? = null
-    ): Result<Pair<List<YoutubeVideoFormat>, List<YoutubeVideoFormat>>> = runCatching {
+    ): Result<Pair<List<YoutubeVideoFormat>, List<YoutubeVideoFormat>>> = streamResult {
         ensureInitialized()
 
         val url = "https://www.youtube.com/watch?v=$videoId"
@@ -102,6 +105,7 @@ class RealNewPipeVideoFormatsEndpoint {
             println("Extraction failed - ${e.message}")
             throw Exception("Extraction failed: ${e.message}", e)
         } catch (e: Exception) {
+            throwIfCancelled(e)
             println("Unexpected error - ${e.javaClass.simpleName}: ${e.message}")
             throw Exception("Failed to get video info: ${e.message}", e)
         }
@@ -189,7 +193,7 @@ class RealNewPipeVideoFormatsEndpoint {
 
     suspend fun getMuxedVideoStreams(
         videoId: String
-    ): Result<List<YoutubeVideoFormat>> = runCatching {
+    ): Result<List<YoutubeVideoFormat>> = streamResult {
         ensureInitialized()
 
         val url = "https://www.youtube.com/watch?v=$videoId"
@@ -209,6 +213,7 @@ class RealNewPipeVideoFormatsEndpoint {
             println("Extraction failed - ${e.message}")
             throw Exception("Extraction failed: ${e.message}", e)
         } catch (e: Exception) {
+            throwIfCancelled(e)
             println("Unexpected error - ${e.javaClass.simpleName}: ${e.message}")
             throw Exception("Failed to get video info: ${e.message}", e)
         }
@@ -255,7 +260,7 @@ class RealNewPipeVideoFormatsEndpoint {
 
     suspend fun getAudioFormats(
         videoId: String
-    ): Result<List<YoutubeVideoFormat>> = runCatching {
+    ): Result<List<YoutubeVideoFormat>> = streamResult {
         getSeparateStreams(videoId, maxQuality = null).getOrThrow().second
     }
     

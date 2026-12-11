@@ -25,7 +25,7 @@ jobs:
       - name: Diagnostic regression tests
         run: |
           chmod +x gradlew
-          ./gradlew :ext:test --tests '*YouTubeDiagnosticsTest' --tests '*SmartSearchCacheTest' --no-daemon --stacktrace
+          ./gradlew :ext:test --tests '*YouTubeDiagnosticsTest' --tests '*SmartSearchCacheTest' --tests '*StreamCancellationTest' --no-daemon --stacktrace
       - name: Build EAPK
         run: |
           chmod +x gradlew
@@ -34,6 +34,6 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/YouTube-Music-DEV.eapk
       - uses: actions/upload-artifact@v4
         with:
-          name: YouTube-Music-v1.0.0-dev.3
+          name: YouTube-Music-v1.0.0-dev.4
           path: dist/YouTube-Music-DEV.eapk
           if-no-files-found: error

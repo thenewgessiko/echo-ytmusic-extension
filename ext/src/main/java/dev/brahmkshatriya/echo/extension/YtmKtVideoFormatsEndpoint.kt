@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.extension
 
+import dev.brahmkshatriya.echo.extension.utils.streamResult
+
 import dev.toastbits.ytmkt.formats.MultipleVideoFormatsEndpoint
 import dev.toastbits.ytmkt.formats.VideoFormatsEndpoint
 import dev.toastbits.ytmkt.model.YtmApi
@@ -18,7 +20,7 @@ class YtmKtVideoFormatsEndpoint(
     suspend fun getSeparateStreams(
         videoId: String,
         maxQuality: Int? = null
-    ): Result<Pair<List<YoutubeVideoFormat>, List<YoutubeVideoFormat>>> = runCatching {
+    ): Result<Pair<List<YoutubeVideoFormat>, List<YoutubeVideoFormat>>> = streamResult {
         println("Extracting separate streams for $videoId (maxQuality=$maxQuality)")
 
         val allFormats = withContext(Dispatchers.IO) {
@@ -65,7 +67,7 @@ class YtmKtVideoFormatsEndpoint(
 
     suspend fun getMuxedVideoStreams(
         videoId: String
-    ): Result<List<YoutubeVideoFormat>> = runCatching {
+    ): Result<List<YoutubeVideoFormat>> = streamResult {
         println("Extracting muxed (video+audio) streams for $videoId")
 
         val allFormats = withContext(Dispatchers.IO) {
@@ -96,7 +98,7 @@ class YtmKtVideoFormatsEndpoint(
 
     suspend fun getAudioFormats(
         videoId: String
-    ): Result<List<YoutubeVideoFormat>> = runCatching {
+    ): Result<List<YoutubeVideoFormat>> = streamResult {
         println("Extracting audio-only streams for $videoId")
 
         val allFormats = withContext(Dispatchers.IO) {
@@ -125,7 +127,7 @@ class YtmKtVideoFormatsEndpoint(
     suspend fun getAllFormats(
         videoId: String,
         includeNonDefault: Boolean = true
-    ): Result<List<YoutubeVideoFormat>> = runCatching {
+    ): Result<List<YoutubeVideoFormat>> = streamResult {
         println("Extracting all formats for $videoId")
 
         val formats = withContext(Dispatchers.IO) {

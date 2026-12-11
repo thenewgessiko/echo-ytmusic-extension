@@ -54,7 +54,7 @@ class YouTubeDiagnosticsTest {
                 fail("Expected cancellation")
             } catch (_: CancellationException) {}
             val report = d.report(false, Locale.ENGLISH)
-            assertTrue(report.contains("Diagnostics schema: 3"))
+            assertTrue(report.contains("Diagnostics schema: 4"))
             assertTrue(report.contains("Search endpoint calls: 4"))
             assertTrue(report.contains("Search endpoint successes: 1"))
             assertTrue(report.contains("Search endpoint empty results: 1"))
@@ -67,6 +67,24 @@ class YouTubeDiagnosticsTest {
             assertTrue(report.contains("Active observations: 0"))
             assertFalse(report.contains(secret))
             assertFalse(report.contains("private cancellation"))
+        } finally { d.configure(false) }
+    }
+
+    @Test fun streamCancellationIsNotRecovery() = runBlocking {
+        val d = YouTubeDiagnostics
+        d.configure(false); d.configure(true)
+        try {
+            try {
+                d.observe("stream.resolve", "test-track") {
+                    throw IllegalStateException("wrapped", CancellationException("skip"))
+                }
+            } catch (_: IllegalStateException) {}
+            d.observe("stream.resolve", "test-track") { 1 }
+            val report = d.report(false, Locale.ENGLISH)
+            assertTrue(report.contains("Stream resolution cancellations: 1"))
+            assertTrue(report.contains("Stream resolution errors: 0"))
+            assertTrue(report.contains("Stream resolution recoveries: 0"))
+            assertTrue(report.contains("Active observations: 0"))
         } finally { d.configure(false) }
     }
 

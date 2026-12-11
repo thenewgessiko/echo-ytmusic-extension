@@ -8,6 +8,7 @@ import dev.brahmkshatriya.echo.common.settings.Settings
 import dev.brahmkshatriya.echo.extension.RealNewPipeVideoFormatsEndpoint
 import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
 import dev.brahmkshatriya.echo.extension.utils.RetryUtils
+import dev.brahmkshatriya.echo.extension.utils.throwIfCancelled
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 
 
@@ -47,6 +48,7 @@ class YouTubeStreamResolver(
    //Three-tier fallback strategy
 
     private suspend fun resolveStreamableInternal(videoId: String, preferVideos: Boolean): Streamable.Media {
+        throwIfCancelled()
         val errorReasons = mutableListOf<String>()
         
         //RealNewPipe
@@ -60,7 +62,12 @@ class YouTubeStreamResolver(
                     ExtractionResult.Failed -> "ERROR EXTRACTOR"
                 }
             }
-        ) { tryRealNewPipeExtractor(videoId, preferVideos) }
+        ) {
+            throwIfCancelled()
+            val result = tryRealNewPipeExtractor(videoId, preferVideos)
+            throwIfCancelled()
+            result
+        }
         if (realNewPipeResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using RealNewPipe extractor")
             return realNewPipeResult.media
@@ -79,7 +86,12 @@ class YouTubeStreamResolver(
                     ExtractionResult.Failed -> "ERROR EXTRACTOR"
                 }
             }
-        ) { tryYtmKtEndpoint(videoId, preferVideos) }
+        ) {
+            throwIfCancelled()
+            val result = tryYtmKtEndpoint(videoId, preferVideos)
+            throwIfCancelled()
+            result
+        }
         if (ytmKtResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using YtmKt library")
             return ytmKtResult.media
@@ -98,7 +110,12 @@ class YouTubeStreamResolver(
                     ExtractionResult.Failed -> "ERROR EXTRACTOR"
                 }
             }
-        ) { tryYouTubeMusicApi(videoId, preferVideos) }
+        ) {
+            throwIfCancelled()
+            val result = tryYouTubeMusicApi(videoId, preferVideos)
+            throwIfCancelled()
+            result
+        }
         if (youtubeMusicResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using YouTube Music API")
             return youtubeMusicResult.media
@@ -127,6 +144,7 @@ class YouTubeStreamResolver(
             if (preferVideos) {
                 println("RealNewPipe Attempting to get muxed video+audio streams for: $videoId (max quality: ${maxVideoQuality}p)")
                 val muxedResult = getRealNewPipe().getMuxedVideoStreams(videoId)
+                throwIfCancelled(muxedResult.exceptionOrNull())
                 YouTubeDiagnostics.noteFailure("newpipe.muxed", muxedResult.exceptionOrNull(), videoId)
 
                 if (muxedResult.isSuccess) {
@@ -174,6 +192,7 @@ class YouTubeStreamResolver(
             )
             
             if (streamsResult.isFailure) {
+                throwIfCancelled(streamsResult.exceptionOrNull())
                 YouTubeDiagnostics.noteFailure("newpipe.audio", streamsResult.exceptionOrNull(), videoId)
                 println("RealNewPipe Failed to get audio streams: ${streamsResult.exceptionOrNull()?.message}")
                 return ExtractionResult.Failed
@@ -207,6 +226,7 @@ class YouTubeStreamResolver(
             println("RealNewPipe Returning ${audioSources.size} audio-only sources (max ${maxAudioQuality}kbps)")
             return ExtractionResult.Success(Streamable.Media.Server(audioSources, merged = false))
         } catch (e: Exception) {
+            throwIfCancelled(e)
             YouTubeDiagnostics.noteFailure("newpipe.exception", e, videoId)
             println("RealNewPipe Exception: ${e.message}")
             e.printStackTrace()
@@ -229,6 +249,7 @@ class YouTubeStreamResolver(
             
             if (preferVideos) {
                 val muxedResult = ytmKtEndpoint.getMuxedVideoStreams(videoId)
+                throwIfCancelled(muxedResult.exceptionOrNull())
                 YouTubeDiagnostics.noteFailure("ytmkt.muxed", muxedResult.exceptionOrNull(), videoId)
                 
                 if (muxedResult.isSuccess) {
@@ -269,6 +290,7 @@ class YouTubeStreamResolver(
             val audioResult = ytmKtEndpoint.getAudioFormats(videoId)
             
             if (audioResult.isFailure) {
+                throwIfCancelled(audioResult.exceptionOrNull())
                 YouTubeDiagnostics.noteFailure("ytmkt.audio", audioResult.exceptionOrNull(), videoId)
                 val error = audioResult.exceptionOrNull()
                 println("YtmKt: Failed to get audio formats: ${error?.message}")
@@ -303,6 +325,7 @@ class YouTubeStreamResolver(
             println("YtmKt Returning ${audioSources.size} audio-only sources")
             return ExtractionResult.Success(Streamable.Media.Server(audioSources, merged = false))
         } catch (e: Exception) {
+            throwIfCancelled(e)
             YouTubeDiagnostics.noteFailure("ytmkt.exception", e, videoId)
             println("YtmKt: Exception: ${e.message}")
             e.printStackTrace()
@@ -324,11 +347,14 @@ class YouTubeStreamResolver(
                     println("Using existing visitor ID")
                 }
             } catch (e: Exception) {
+                throwIfCancelled(e)
                 println("Exception ensuring visitor ID: ${e.message}")
             }
             
             println("YouTube Music API: Fetching formats for: $videoId")
+            throwIfCancelled()
             val (video, _) = videoEndpoint.getVideo(true, videoId)
+            throwIfCancelled()
             
             if (video.streamingData == null) {
                 val errorMsg = "No streaming data available from YouTube Music API. The video may be restricted, age-gated, or unavailable."
@@ -375,6 +401,7 @@ class YouTubeStreamResolver(
             println("Successfully loaded streamable media using YouTube Music API with ${audioSources.size} quality options")
             return ExtractionResult.Success(Streamable.Media.Server(audioSources, merged = false))
         } catch (e: Exception) {
+            throwIfCancelled(e)
             YouTubeDiagnostics.noteFailure("youtubeApi.exception", e, videoId)
             println("YouTube Music API also failed: ${e.message}")
             e.printStackTrace()

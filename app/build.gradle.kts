@@ -97,7 +97,7 @@ android {
         manifestPlaceholders.apply {
             put("type", "dev.brahmkshatriya.echo.${extType}")
             put("id", extId)
-            put("class_path", "dev.brahmkshatriya.echo.extension.${extClass}")
+            put("class_path", "dev.brahmkshatriya.echo.extension.ADYoutubeExtension")
             put("version", verName)
             put("version_code", verCode.toString())
             put("icon_url", extIconUrl ?: "")

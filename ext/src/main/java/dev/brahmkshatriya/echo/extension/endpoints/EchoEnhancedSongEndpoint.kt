@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.extension.endpoints
 
 import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.models.Track
+import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
 import dev.brahmkshatriya.echo.extension.toTrack
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 import dev.toastbits.ytmkt.model.external.ThumbnailProvider
@@ -32,7 +33,9 @@ class EchoEnhancedSongEndpoint(
         
         // Try ytm-kt first (faster, better quality data)
         val ytmTrack = runCatching {
-            api.LoadSong.loadSong(trackId).getOrThrow()
+            YouTubeDiagnostics.observe("metadata.ytmkt", trackId) {
+                api.LoadSong.loadSong(trackId).getOrThrow()
+            }
         }.map { it.toTrack(thumbnailQuality) }.getOrNull()
         
         if (ytmTrack != null) {
@@ -44,7 +47,9 @@ class EchoEnhancedSongEndpoint(
             if (needsLegacyExtras) {
                 println("ytm-kt track missing extras, fetching from legacy endpoint")
                 val legacyTrack = runCatching {
-                    echoSongEndpoint.loadSong(trackId).getOrThrow()
+                    YouTubeDiagnostics.observe("metadata.legacy", trackId) {
+                        echoSongEndpoint.loadSong(trackId).getOrThrow()
+                    }
                 }.getOrNull()
                 
                 val mergedExtras = buildMergedExtras(ytmTrack, legacyTrack, trackId, fallbackTrack)
@@ -59,7 +64,9 @@ class EchoEnhancedSongEndpoint(
         // Fallback to legacy if ytm-kt failed
         println("ytm-kt failed, trying legacy endpoint")
         val legacyTrack = runCatching {
-            echoSongEndpoint.loadSong(trackId).getOrThrow()
+            YouTubeDiagnostics.observe("metadata.legacy", trackId) {
+                        echoSongEndpoint.loadSong(trackId).getOrThrow()
+                    }
         }.getOrNull()
         
         val mergedExtras = buildMergedExtras(null, legacyTrack, trackId, fallbackTrack)

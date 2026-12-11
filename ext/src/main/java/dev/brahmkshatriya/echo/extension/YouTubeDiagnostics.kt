@@ -1,0 +1,169 @@
+package dev.brahmkshatriya.echo.extension
+
+import io.ktor.client.plugins.ResponseException
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.ArrayDeque
+import java.util.LinkedHashMap
+import java.util.Locale
+
+/** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
+internal object YouTubeDiagnostics {
+    private const val VERSION = "v1.0.0-dev.1"
+    private const val LIMIT = 200
+    private const val TRACK_LIMIT = 256
+    @Volatile private var enabled = false
+    private var generation = 0L
+    private var start = System.nanoTime()
+    private var active = 0
+    private var peak = 0
+    private var sequence = 0
+    private var recoveries = 0
+    private var signals = 0
+    private val counters = linkedMapOf<String, Long>()
+    private val events = ArrayDeque<String>()
+    private val tracks = LinkedHashMap<String, Int>()
+    private val failed = mutableSetOf<Int>()
+
+    @Synchronized fun configure(value: Boolean) {
+        if (value == enabled) return
+        enabled = value
+        generation++
+        start = System.nanoTime()
+        active = 0; peak = 0; sequence = 0; recoveries = 0; signals = 0
+        counters.clear(); events.clear(); tracks.clear(); failed.clear()
+    }
+    private fun elapsed() = (System.nanoTime() - start) / 1_000_000_000L
+    private fun count(key: String) { counters[key] = (counters[key] ?: 0L) + 1L }
+    private fun event(line: String) {
+        if (events.size == LIMIT) events.removeFirst()
+        events.addLast("+${elapsed()}s $line")
+    }
+    private fun track(id: String?): Int? {
+        if (id.isNullOrBlank()) return null
+        tracks[id]?.let { return it }
+        if (tracks.size == TRACK_LIMIT) {
+            val entry = tracks.entries.first()
+            failed.remove(entry.value)
+            tracks.remove(entry.key)
+        }
+        return (++sequence).also { tracks[id] = it }
+    }
+    private data class Observation(val generation: Long, val stage: String, val track: Int?, val started: Long)
+    @Synchronized private fun begin(stage: String, id: String?): Observation? {
+        if (!enabled) return null
+        active++
+        peak = maxOf(peak, active)
+        count("$stage.started")
+        return Observation(generation, stage, track(id), System.nanoTime())
+    }
+    @Synchronized private fun finish(o: Observation, outcome: String) {
+        if (!enabled || generation != o.generation) return
+        active = (active - 1).coerceAtLeast(0)
+        count("${o.stage}.$outcome")
+        val suffix = o.track?.let { " | track#$it" }.orEmpty()
+        val ms = (System.nanoTime() - o.started) / 1_000_000L
+        event("[$outcome] ${o.stage}$suffix | ${ms}ms")
+        val n = o.track ?: return
+        if (o.stage == "stream.resolve" && tracks.containsValue(n)) {
+            if (outcome == "OK" && failed.remove(n)) {
+                recoveries++
+                event("[RECOVERED] stream.resolve | track#$n")
+            } else if (outcome.startsWith("ERROR")) failed.add(n)
+        }
+    }
+    suspend fun <T> observe(stage: String, id: String? = null, classify: (T) -> String = { "OK" }, block: suspend () -> T): T {
+        val o = begin(stage, id) ?: return block()
+        return try {
+            val value = block()
+            finish(o, classify(value))
+            value
+        } catch (e: CancellationException) {
+            finish(o, "CANCELLED"); throw e
+        } catch (e: Throwable) {
+            finish(o, errorType(e)); throw e
+        }
+    }
+    private val statusPattern = Regex("""(?i)(?:HTTP(?: status)?|response code|status(?: code)?)\s*[:=]?\s*([45]\d\d)\b""")
+    private val standaloneStatus = Regex("""\b(401|403|404|408|429|500|502|503|504)\b""")
+    fun reasonType(reason: String?): String {
+        val message = reason.orEmpty()
+        val status = statusPattern.find(message)?.groupValues?.get(1)
+            ?: standaloneStatus.matchEntire(message.trim())?.groupValues?.get(1)
+        if (status != null) return "ERROR HTTP $status"
+        val lower = message.lowercase(Locale.ROOT)
+        return when {
+            "timeout" in lower || "timed out" in lower -> "ERROR TIMEOUT"
+            "restricted" in lower || "geo-blocked" in lower || "age-gated" in lower -> "ERROR RESTRICTED"
+            "unavailable" in lower -> "ERROR UNAVAILABLE"
+            "no audio" in lower || "no valid streams" in lower -> "ERROR EMPTY"
+            else -> "ERROR EXTRACTOR"
+        }
+    }
+    fun errorType(error: Throwable): String {
+        var e: Throwable? = error
+        var fallback = "ERROR EXTRACTOR"
+        repeat(8) {
+            val item = e ?: return fallback
+            if (item is CancellationException) return "CANCELLED"
+            if (item is ResponseException) return "ERROR HTTP ${item.response.status.value}"
+            if (item is SocketTimeoutException) fallback = "ERROR TIMEOUT"
+            else if (item is IOException && fallback == "ERROR EXTRACTOR") fallback = "ERROR IO"
+            val reason = reasonType(item.message)
+            if (reason.startsWith("ERROR HTTP")) return reason
+            if (reason != "ERROR EXTRACTOR") fallback = reason
+            e = item.cause
+        }
+        return fallback
+    }
+    @Synchronized fun httpStatus(status: Int) {
+        if (!enabled) return
+        count("newpipe.http.total")
+        count("newpipe.http.$status")
+        if (status >= 400) event("[HTTP $status] NewPipe downloader")
+    }
+    @Synchronized fun noteFailure(stage: String, error: Throwable?, id: String? = null) {
+        if (!enabled || error == null) return
+        val outcome = errorType(error)
+        count("$stage.$outcome")
+        event("[$outcome] $stage" + track(id)?.let { " | track#$it" }.orEmpty())
+    }
+    @Synchronized fun playbackSignal(id: String, playing: Boolean) {
+        if (!enabled) return
+        val n = tracks[id] ?: return
+        if (playing) signals++
+        count(if (playing) "player.playing" else "player.notPlaying")
+        event("[${if (playing) "PLAYING" else "NOT_PLAYING"}] player.signal | track#$n")
+    }
+    @Synchronized fun report(signedIn: Boolean, locale: Locale): String = buildString {
+        if (!enabled) return@buildString
+        appendLine("YouTube Music Diagnostic Report")
+        appendLine("Version: $VERSION")
+        appendLine("Diagnostics schema: 1")
+        appendLine("Session seconds: ${elapsed()}")
+        appendLine("Locale: ${locale.toLanguageTag()}")
+        appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
+        appendLine("Diagnostic Mode: enabled")
+        appendLine("Smart Stream Recovery: not implemented")
+        appendLine("Track references assigned: $sequence")
+        appendLine("Metadata track requests: ${counters["metadata.track.started"] ?: 0}")
+        appendLine("Stream resolution requests: ${counters["stream.resolve.started"] ?: 0}")
+        appendLine("Stream resolution successes: ${counters["stream.resolve.OK"] ?: 0}")
+        appendLine("Stream resolution recoveries: $recoveries")
+        appendLine("Playing signals: $signals")
+        appendLine("Active observations: $active")
+        appendLine("Peak active observations: $peak")
+        appendLine("NewPipe HTTP 403 responses: ${counters["newpipe.http.403"] ?: 0}")
+        appendLine("NewPipe HTTP 429 responses: ${counters["newpipe.http.429"] ?: 0}")
+        appendLine("Operation counters:")
+        counters.toSortedMap().forEach { (key, value) -> appendLine("$key: $value") }
+        appendLine("Recent events (${events.size}/$LIMIT):")
+        events.forEach { appendLine(it) }
+        appendLine("Player HTTP responses are not directly observable.")
+        appendLine("A resolution recovery is not proof of playback recovery.")
+        appendLine("Playback signals depend on host tracker callbacks.")
+        appendLine("Nested operation counters may overlap; feed creation is not page retrieval.")
+        appendLine("Track references are session-local and bounded; no raw identifiers in report.")
+    }
+}

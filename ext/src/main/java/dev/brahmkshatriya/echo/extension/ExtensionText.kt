@@ -7,13 +7,19 @@ import java.util.Locale
 internal object ExtensionText {
     @Volatile var settings: Settings? = null
 
-    fun locale(): Locale = runCatching {
-        settings?.getString("echo.l10n.locale")?.let(Locale::forLanguageTag)
-    }.getOrNull() ?: Locale.getDefault()
+    @Volatile var fallbackLocale: Locale? = null
+
+    fun hostLocale(): Locale? = runCatching {
+        settings?.getString("echo.l10n.locale")?.takeIf { it.isNotBlank() }
+            ?.let(Locale::forLanguageTag)?.takeIf { it.language.isNotBlank() }
+    }.getOrNull()
+
+    fun locale(): Locale = hostLocale() ?: fallbackLocale ?: Locale.getDefault()
 
     fun get(key: String, fallback: String, vararg arguments: Any): String {
         val translated = runCatching { settings?.getString("echo.l10n.$key") }
-            .getOrNull()?.takeIf { it.isNotBlank() } ?: fallback
+            .getOrNull()?.takeIf { it.isNotBlank() }
+            ?: YouTubeLocalization.originalSetting(key, locale()) ?: fallback
         if (arguments.isEmpty()) return translated
         return try { String.format(locale(), translated, *arguments) }
         catch (_: java.util.IllegalFormatException) { String.format(locale(), fallback, *arguments) }

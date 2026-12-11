@@ -55,7 +55,13 @@ class RealNewPipeVideoFormatsEndpoint {
                             builder.post(data.toRequestBody(null))
                         }
 
-                        val response = httpClient.newCall(builder.build()).execute()
+                        val response = try {
+                            httpClient.newCall(builder.build()).execute()
+                        } catch (e: Exception) {
+                            YouTubeDiagnostics.noteFailure("newpipe.http.transport", e)
+                            throw e
+                        }
+                        YouTubeDiagnostics.httpStatus(response.code)
                         val body = response.body?.string()
                         return Response(
                             response.code,

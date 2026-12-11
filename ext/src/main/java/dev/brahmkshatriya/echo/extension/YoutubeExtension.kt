@@ -49,6 +49,9 @@ import dev.brahmkshatriya.echo.common.models.Track.Playable
 import dev.brahmkshatriya.echo.common.models.TrackDetails
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.settings.Setting
+import dev.brahmkshatriya.echo.common.settings.SettingCategory
+import dev.brahmkshatriya.echo.common.settings.SettingOnClick
+import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingList
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
@@ -87,7 +90,7 @@ private fun createShelfPagedDataFromMediaItems(mediaItems: PagedData<EchoMediaIt
         Page(shelves, page.continuation)
     }
 }
-class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFeedClient,
+open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFeedClient,
     RadioClient, AlbumClient, ArtistClient, PlaylistClient, LoginClient.WebView,
     TrackerClient, TrackerMarkClient, LibraryFeedClient, ShareClient, LyricsClient, FollowClient,
     LikeClient, PlaylistEditClient, LyricsSearchClient, QuickSearchClient, GlobalSettingsProvider {
@@ -96,7 +99,44 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
     }
 
 
-    override suspend fun getSettingItems(): List<Setting> = listOf(
+    protected fun hostDiagnosticLocale(): java.util.Locale? = ExtensionText.hostLocale()
+    protected open fun diagnosticLocale(): java.util.Locale =
+        hostDiagnosticLocale() ?: java.util.Locale.getDefault()
+    protected open suspend fun copyDiagnosticReport(report: String): Boolean = false
+    protected open suspend fun exportDiagnosticReport(report: String): String? = null
+    @Volatile private var diagnosticStatus: String? = null
+
+    private fun syncDiagnostics() {
+        if (::settings.isInitialized) {
+            YouTubeDiagnostics.configure(settings.getBoolean("ytmusic_diagnostics") == true)
+        }
+    }
+
+    private suspend fun runDiagnosticAction(export: Boolean) {
+        syncDiagnostics()
+        val locale = diagnosticLocale()
+        val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale)
+        if (report.isBlank()) {
+            diagnosticStatus = YouTubeLocalization.text("disabled", locale)
+            return
+        }
+        // Both actions use a fresh, complete snapshot, not the UI text field.
+        settings.putString("ytmusic_diagnostic_report", report)
+        diagnosticStatus = if (export) {
+            val path = exportDiagnosticReport(report)
+            if (path == null) YouTubeLocalization.text("exportFailed", locale)
+            else YouTubeLocalization.text("saved", locale) + " " + path
+        } else {
+            YouTubeLocalization.text(if (copyDiagnosticReport(report)) "copied" else "copyFailed", locale)
+        }
+    }
+
+    override suspend fun getSettingItems(): List<Setting> {
+        syncDiagnostics()
+        val locale = diagnosticLocale()
+        ExtensionText.fallbackLocale = locale
+        fun t(key: String) = YouTubeLocalization.text(key, locale)
+        val general = listOf<Setting>(
         SettingSwitch(
             ExtensionText.get("providers.high_thumbnail_quality_366638", "High Thumbnail Quality"),
             "high_quality",
@@ -115,7 +155,7 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
             ExtensionText.get("providers.maximum_video_quality_for_playback_higher_qualit_58ed84", "Maximum video quality for playback. Higher quality uses more data and may buffer more."),
             entryTitles = listOf("360p", "480p", "720p", ExtensionText.get("providers.best_available_23784f", "Best Available")),
             entryValues = listOf("360", "480", "720", "999999"),
-            defaultEntryIndex = 1  
+            defaultEntryIndex = 1
         ),
         SettingList(
             ExtensionText.get("providers.audio_quality_25b5fc", "Audio Quality"),
@@ -125,11 +165,30 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
             entryValues = listOf("64", "128", "256", "999999"),
             defaultEntryIndex = 2
         )
-    )
+        )
+        val developer = mutableListOf<Setting>(
+            SettingSwitch(t("diagnostics"), "ytmusic_diagnostics", t("diagHelp"), false)
+        )
+        if (::settings.isInitialized && settings.getBoolean("ytmusic_diagnostics") == true) {
+            val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale)
+            settings.putString("ytmusic_diagnostic_report", report)
+            developer.add(SettingTextInput(t("report"), "ytmusic_diagnostic_report", diagnosticStatus ?: t("reportHelp"), report))
+            developer.add(SettingOnClick(t("copy"), "ytmusic_copy_diagnostic_report", t("copyHelp")) { runDiagnosticAction(false) })
+            developer.add(SettingOnClick(t("export"), "ytmusic_export_diagnostic_report", t("exportHelp")) { runDiagnosticAction(true) })
+        } else if (::settings.isInitialized) {
+            diagnosticStatus = null
+            settings.putString("ytmusic_diagnostic_report", "")
+        }
+        return listOf(
+            SettingCategory(t("general"), "ytmusic_group_general", general),
+            SettingCategory(t("developer"), "ytmusic_group_developer", developer)
+        )
+    }
 
     private lateinit var settings: Settings
     override fun setSettings(settings: Settings) {
         this.settings = settings
+        syncDiagnostics()
         components = ExtensionComponents(api, settings, json)
     }
 
@@ -164,9 +223,10 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
         val tabs = listOf<Tab>()
         return Feed(tabs) { tab ->
             val pagedData = PagedData.Continuous { continuation ->
-                val result = songFeedEndPoint.getSongFeed(
-                    params = tab?.id, continuation = continuation
-                ).getOrThrow()
+                syncDiagnostics()
+                val result = YouTubeDiagnostics.observe("metadata.homePage") {
+                    songFeedEndPoint.getSongFeed(params = tab?.id, continuation = continuation).getOrThrow()
+                }
                 val data = result.layouts.map { itemLayout ->
                     itemLayout.toShelf(api, SINGLES, thumbnailQuality)
                 }
@@ -178,11 +238,17 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
     override suspend fun loadStreamableMedia(
         streamable: Streamable, isDownload: Boolean
     ): Streamable.Media {
-        return components.trackLoader.loadStreamableMedia(streamable, preferVideos)
+        syncDiagnostics()
+        return YouTubeDiagnostics.observe("stream.resolve", streamable.extras["videoId"]) {
+            components.trackLoader.loadStreamableMedia(streamable, preferVideos)
+        }
     }
     
    override suspend fun loadTrack(track: Track, isDownload: Boolean): Track {
-        return components.trackLoader.loadTrackDetails(track, thumbnailQuality)
+        syncDiagnostics()
+        return YouTubeDiagnostics.observe("metadata.track", track.id) {
+            components.trackLoader.loadTrackDetails(track, thumbnailQuality)
+        }
     }
 
     private suspend fun loadRelated(track: Track): List<Shelf> {
@@ -228,7 +294,10 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
     private var oldSearch: Pair<String, List<Shelf>>? = null
     
     override suspend fun loadSearchFeed(query: String): Feed<Shelf> {
-        return components.searchFeedProvider.loadSearchFeed(query, thumbnailQuality)
+        syncDiagnostics()
+        return YouTubeDiagnostics.observe("metadata.searchFeed") {
+            components.searchFeedProvider.loadSearchFeed(query, thumbnailQuality)
+        }
     }
     
     override suspend fun loadTracks(radio: Radio): Feed<Track> =
@@ -468,7 +537,10 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
     }
 
     override suspend fun loadLibraryFeed(): Feed<Shelf> {
-        return components.libraryFeedProvider.loadLibraryFeed(thumbnailQuality)
+        syncDiagnostics()
+        return YouTubeDiagnostics.observe("metadata.libraryFeed") {
+            components.libraryFeedProvider.loadLibraryFeed(thumbnailQuality)
+        }
     }
 
     override suspend fun createPlaylist(title: String, description: String?): Playlist {
@@ -549,7 +621,10 @@ class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, SearchFee
     
     override suspend fun onTrackChanged(details: TrackDetails?) {}
     
-    override suspend fun onPlayingStateChanged(details: TrackDetails?, isPlaying: Boolean) {}
+    override suspend fun onPlayingStateChanged(details: TrackDetails?, isPlaying: Boolean) {
+        syncDiagnostics()
+        if (details != null) YouTubeDiagnostics.playbackSignal(details.track.id, isPlaying)
+    }
     
     override suspend fun isItemLiked(item: EchoMediaItem): Boolean {
         return components.likeManager.isLiked(item)

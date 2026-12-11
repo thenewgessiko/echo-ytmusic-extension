@@ -27,6 +27,17 @@ import kotlinx.coroutines.coroutineScope
 class YouTubeSearchService(
     private val api: YoutubeiApi
 ) {
+    // Cache the API response, not the converted UI shelves. Thumbnail quality and
+    // localized presentation are applied afresh for each consumer.
+    private data class SearchKey(val query: String, val type: SearchType)
+    private val cache = SmartSearchCache<SearchKey, SearchResults>(
+        currentScope = { api.user_auth_state },
+        itemCount = { response -> response.categories.sumOf { it.first.items.size } },
+        metric = YouTubeDiagnostics::searchCacheMetric
+    )
+
+    internal fun invalidateSearchCache() = cache.invalidate()
+
     data class CategorySearchResult(
         val type: SearchType,
         val shelves: List<Shelf>,
@@ -61,13 +72,15 @@ class YouTubeSearchService(
             YouTubeDiagnostics.observe("search.category.$category", searchQuery = query,
                 classify = { result: CategorySearchResult -> if (result.shelves.isEmpty()) "EMPTY" else "OK" },
                 describe = { result: CategorySearchResult -> "shelves=${result.shelves.size}" }) {
-                val searchResult = YouTubeDiagnostics.observe("search.api.$category", searchQuery = query,
-                    classify = { result: SearchResults -> if (result.categories.sumOf { it.first.items.size } == 0) "EMPTY" else "OK" },
-                    describe = { result: SearchResults -> "layouts=${result.categories.size} items=${result.categories.sumOf { it.first.items.size }}" }) {
-                    currentCoroutineContext().ensureActive()
-                    val response = api.Search.search(query, params = searchType.getDefaultParams()).getOrThrow()
-                    currentCoroutineContext().ensureActive()
-                    response
+                val searchResult = cache.get(SearchKey(query, searchType)) {
+                    YouTubeDiagnostics.observe("search.api.$category", searchQuery = query,
+                        classify = { result: SearchResults -> if (result.categories.sumOf { it.first.items.size } == 0) "EMPTY" else "OK" },
+                        describe = { result: SearchResults -> "layouts=${result.categories.size} items=${result.categories.sumOf { it.first.items.size }}" }) {
+                        currentCoroutineContext().ensureActive()
+                        val response = api.Search.search(query, params = searchType.getDefaultParams()).getOrThrow()
+                        currentCoroutineContext().ensureActive()
+                        response
+                    }
                 }
                 val shelves = convertSearchResultsToShelves(searchResult, thumbnailQuality)
                 CategorySearchResult(searchType, shelves)

@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.2"
+    private const val VERSION = "v1.0.0-dev.3"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -130,6 +130,13 @@ internal object YouTubeDiagnostics {
         }
         return fallback
     }
+    @Synchronized fun searchCacheMetric(outcome: String) {
+        if (!enabled) return
+        // Fixed vocabulary only; never log cache keys or credentials.
+        if (outcome !in setOf("HIT", "MISS", "JOIN", "STORED", "EXPIRED", "EVICTED",
+                "OVERSIZE", "BYPASS", "RESET", "LAST_WAITER_CANCELLED")) return
+        count("search.cache.$outcome")
+    }
     @Synchronized fun httpStatus(status: Int) {
         if (!enabled) return
         count("newpipe.http.total")
@@ -153,13 +160,25 @@ internal object YouTubeDiagnostics {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 2")
+        appendLine("Diagnostics schema: 3")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
         appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Recovery: not implemented")
+        appendLine("Smart Search Cache: enabled")
+        appendLine("Search cache policy: 64 entries / 1200 items / 32 shared flights; TTL 90s / empty 10s")
+        appendLine("Search cache hits: ${counters["search.cache.HIT"] ?: 0}")
+        appendLine("Search cache misses: ${counters["search.cache.MISS"] ?: 0}")
+        appendLine("Search shared request joins: ${counters["search.cache.JOIN"] ?: 0}")
+        appendLine("Search cache stores: ${counters["search.cache.STORED"] ?: 0}")
+        appendLine("Search cache expired entries: ${counters["search.cache.EXPIRED"] ?: 0}")
+        appendLine("Search cache evictions: ${counters["search.cache.EVICTED"] ?: 0}")
+        appendLine("Search cache scope resets: ${counters["search.cache.RESET"] ?: 0}")
+        appendLine("Search cache last-consumer cancellations: ${counters["search.cache.LAST_WAITER_CANCELLED"] ?: 0}")
+        appendLine("Search cache bypasses: ${counters["search.cache.BYPASS"] ?: 0}")
+        appendLine("Search cache oversize responses: ${counters["search.cache.OVERSIZE"] ?: 0}")
         appendLine("Track references assigned: $sequence")
         appendLine("Search references assigned: $querySequence")
         fun searchTotal(prefix: String, outcome: String): Long = counters.entries
@@ -190,5 +209,8 @@ internal object YouTubeDiagnostics {
         appendLine("Track and query references are session-local and bounded; no raw identifiers or search text in report.")
         appendLine("Search endpoint timing includes API response and parsing; tab timing includes conversion and aggregation.")
         appendLine("TIMEOUT_CANCELLED does not identify which layer initiated the timeout.")
+        appendLine("Search API counters describe actual remote calls, not cached results or shared consumers.")
+        appendLine("A cancelled consumer may leave a shared call running for other consumers.")
+        appendLine("Cache counters are session-local; completed cache entries may predate diagnostics activation.")
     }
 }

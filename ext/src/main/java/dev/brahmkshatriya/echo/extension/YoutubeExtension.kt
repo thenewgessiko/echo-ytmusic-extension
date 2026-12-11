@@ -469,6 +469,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
                 dev.toastbits.ytmkt.impl.youtubei.YoutubeiAuthenticationState(api, headers, user.id.ifEmpty { null })
             api.user_auth_state = authenticationState
         }
+        if (::components.isInitialized) components.searchService.invalidateSearchCache()
     }
 
     override suspend fun getCurrentUser(): User? {

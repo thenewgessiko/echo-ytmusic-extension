@@ -86,7 +86,7 @@ tasks.register("uninstall") {
 
 android {
     namespace = "dev.brahmkshatriya.echo.extension"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         applicationId = "dev.brahmkshatriya.echo.extension.$extId"
         minSdk = 24

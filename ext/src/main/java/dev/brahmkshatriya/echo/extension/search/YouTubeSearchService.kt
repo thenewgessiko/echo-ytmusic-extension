@@ -16,6 +16,10 @@ import dev.toastbits.ytmkt.model.external.ThumbnailProvider
 import dev.toastbits.ytmkt.model.external.mediaitem.YtmArtist
 import dev.toastbits.ytmkt.model.external.mediaitem.YtmPlaylist
 import dev.toastbits.ytmkt.model.external.mediaitem.YtmSong
+import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -53,13 +57,23 @@ class YouTubeSearchService(
         thumbnailQuality: ThumbnailProvider.Quality
     ): CategorySearchResult {
         return try {
-            val searchResult = api.Search.search(
-                query,
-                params = searchType.getDefaultParams()
-            ).getOrThrow()
-            
-            val shelves = convertSearchResultsToShelves(searchResult, thumbnailQuality)
-            CategorySearchResult(searchType, shelves)
+            val category = searchType.name.lowercase(java.util.Locale.ROOT)
+            YouTubeDiagnostics.observe("search.category.$category", searchQuery = query,
+                classify = { result: CategorySearchResult -> if (result.shelves.isEmpty()) "EMPTY" else "OK" },
+                describe = { result: CategorySearchResult -> "shelves=${result.shelves.size}" }) {
+                val searchResult = YouTubeDiagnostics.observe("search.api.$category", searchQuery = query,
+                    classify = { result: SearchResults -> if (result.categories.sumOf { it.first.items.size } == 0) "EMPTY" else "OK" },
+                    describe = { result: SearchResults -> "layouts=${result.categories.size} items=${result.categories.sumOf { it.first.items.size }}" }) {
+                    currentCoroutineContext().ensureActive()
+                    val response = api.Search.search(query, params = searchType.getDefaultParams()).getOrThrow()
+                    currentCoroutineContext().ensureActive()
+                    response
+                }
+                val shelves = convertSearchResultsToShelves(searchResult, thumbnailQuality)
+                CategorySearchResult(searchType, shelves)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             println("${searchType.name} search failed: ${e.message}")
             CategorySearchResult(searchType, emptyList(), e)

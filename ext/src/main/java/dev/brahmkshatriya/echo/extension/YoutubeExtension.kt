@@ -295,7 +295,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
     
     override suspend fun loadSearchFeed(query: String): Feed<Shelf> {
         syncDiagnostics()
-        return YouTubeDiagnostics.observe("metadata.searchFeed") {
+        return YouTubeDiagnostics.observe("metadata.searchFeed", searchQuery = query) {
             components.searchFeedProvider.loadSearchFeed(query, thumbnailQuality)
         }
     }

@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.extension
 
 import io.ktor.client.plugins.ResponseException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.ArrayDeque
@@ -10,12 +11,15 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.1"
+    private const val VERSION = "v1.0.0-dev.2"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
     private var generation = 0L
     private var start = System.nanoTime()
+    private var startEpochMs = System.currentTimeMillis()
+    private var querySequence = 0
+    private val queries = LinkedHashMap<String, Int>()
     private var active = 0
     private var peak = 0
     private var sequence = 0
@@ -31,6 +35,8 @@ internal object YouTubeDiagnostics {
         enabled = value
         generation++
         start = System.nanoTime()
+        startEpochMs = System.currentTimeMillis()
+        querySequence = 0; queries.clear()
         active = 0; peak = 0; sequence = 0; recoveries = 0; signals = 0
         counters.clear(); events.clear(); tracks.clear(); failed.clear()
     }
@@ -38,7 +44,7 @@ internal object YouTubeDiagnostics {
     private fun count(key: String) { counters[key] = (counters[key] ?: 0L) + 1L }
     private fun event(line: String) {
         if (events.size == LIMIT) events.removeFirst()
-        events.addLast("+${elapsed()}s $line")
+        events.addLast("+${elapsed()}s $line | epochMs=${System.currentTimeMillis()}")
     }
     private fun track(id: String?): Int? {
         if (id.isNullOrBlank()) return null
@@ -50,21 +56,27 @@ internal object YouTubeDiagnostics {
         }
         return (++sequence).also { tracks[id] = it }
     }
-    private data class Observation(val generation: Long, val stage: String, val track: Int?, val started: Long)
-    @Synchronized private fun begin(stage: String, id: String?): Observation? {
+    private fun queryRef(query: String?): Int? {
+        if (query == null) return null
+        queries[query]?.let { return it }
+        if (queries.size == TRACK_LIMIT) queries.remove(queries.entries.first().key)
+        return (++querySequence).also { queries[query] = it }
+    }
+    private data class Observation(val generation: Long, val stage: String, val track: Int?, val query: Int?, val started: Long)
+    @Synchronized private fun begin(stage: String, id: String?, query: String?): Observation? {
         if (!enabled) return null
         active++
         peak = maxOf(peak, active)
         count("$stage.started")
-        return Observation(generation, stage, track(id), System.nanoTime())
+        return Observation(generation, stage, track(id), queryRef(query), System.nanoTime())
     }
-    @Synchronized private fun finish(o: Observation, outcome: String) {
+    @Synchronized private fun finish(o: Observation, outcome: String, detail: String = "") {
         if (!enabled || generation != o.generation) return
         active = (active - 1).coerceAtLeast(0)
         count("${o.stage}.$outcome")
-        val suffix = o.track?.let { " | track#$it" }.orEmpty()
+        val suffix = o.track?.let { " | track#$it" }.orEmpty() + o.query?.let { " | query#$it" }.orEmpty()
         val ms = (System.nanoTime() - o.started) / 1_000_000L
-        event("[$outcome] ${o.stage}$suffix | ${ms}ms")
+        event("[$outcome] ${o.stage}$suffix | ${ms}ms" + if (detail.isEmpty()) "" else " | $detail")
         val n = o.track ?: return
         if (o.stage == "stream.resolve" && tracks.containsValue(n)) {
             if (outcome == "OK" && failed.remove(n)) {
@@ -73,14 +85,14 @@ internal object YouTubeDiagnostics {
             } else if (outcome.startsWith("ERROR")) failed.add(n)
         }
     }
-    suspend fun <T> observe(stage: String, id: String? = null, classify: (T) -> String = { "OK" }, block: suspend () -> T): T {
-        val o = begin(stage, id) ?: return block()
+    suspend fun <T> observe(stage: String, id: String? = null, classify: (T) -> String = { "OK" }, searchQuery: String? = null, describe: (T) -> String = { "" }, block: suspend () -> T): T {
+        val o = begin(stage, id, searchQuery) ?: return block()
         return try {
             val value = block()
-            finish(o, classify(value))
+            finish(o, classify(value), describe(value))
             value
         } catch (e: CancellationException) {
-            finish(o, "CANCELLED"); throw e
+            finish(o, errorType(e)); throw e
         } catch (e: Throwable) {
             finish(o, errorType(e)); throw e
         }
@@ -106,6 +118,7 @@ internal object YouTubeDiagnostics {
         var fallback = "ERROR EXTRACTOR"
         repeat(8) {
             val item = e ?: return fallback
+            if (item is TimeoutCancellationException) return "TIMEOUT_CANCELLED"
             if (item is CancellationException) return "CANCELLED"
             if (item is ResponseException) return "ERROR HTTP ${item.response.status.value}"
             if (item is SocketTimeoutException) fallback = "ERROR TIMEOUT"
@@ -140,13 +153,23 @@ internal object YouTubeDiagnostics {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 1")
+        appendLine("Diagnostics schema: 2")
+        appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
         appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Recovery: not implemented")
         appendLine("Track references assigned: $sequence")
+        appendLine("Search references assigned: $querySequence")
+        fun searchTotal(prefix: String, outcome: String): Long = counters.entries
+            .filter { it.key.startsWith(prefix) && it.key.endsWith(".$outcome") }.sumOf { it.value }
+        appendLine("Search endpoint calls: ${searchTotal("search.api.", "started")}")
+        appendLine("Search endpoint successes: ${searchTotal("search.api.", "OK")}")
+        appendLine("Search endpoint empty results: ${searchTotal("search.api.", "EMPTY")}")
+        appendLine("Search endpoint timeout cancellations: ${searchTotal("search.api.", "TIMEOUT_CANCELLED")}")
+        appendLine("Search endpoint other cancellations: ${searchTotal("search.api.", "CANCELLED")}")
+        appendLine("Search endpoint errors: ${counters.entries.filter { it.key.startsWith("search.api.") && ".ERROR" in it.key }.sumOf { it.value }}")
         appendLine("Metadata track requests: ${counters["metadata.track.started"] ?: 0}")
         appendLine("Stream resolution requests: ${counters["stream.resolve.started"] ?: 0}")
         appendLine("Stream resolution successes: ${counters["stream.resolve.OK"] ?: 0}")
@@ -164,6 +187,8 @@ internal object YouTubeDiagnostics {
         appendLine("A resolution recovery is not proof of playback recovery.")
         appendLine("Playback signals depend on host tracker callbacks.")
         appendLine("Nested operation counters may overlap; feed creation is not page retrieval.")
-        appendLine("Track references are session-local and bounded; no raw identifiers in report.")
+        appendLine("Track and query references are session-local and bounded; no raw identifiers or search text in report.")
+        appendLine("Search endpoint timing includes API response and parsing; tab timing includes conversion and aggregation.")
+        appendLine("TIMEOUT_CANCELLED does not identify which layer initiated the timeout.")
     }
 }

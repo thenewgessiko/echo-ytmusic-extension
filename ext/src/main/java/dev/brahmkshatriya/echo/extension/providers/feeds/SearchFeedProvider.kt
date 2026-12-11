@@ -1,6 +1,8 @@
 package dev.brahmkshatriya.echo.extension.providers.feeds
 
 import dev.brahmkshatriya.echo.extension.ExtensionText
+import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
+import kotlinx.coroutines.CancellationException
 
 import dev.brahmkshatriya.echo.common.helpers.Page
 import dev.brahmkshatriya.echo.common.helpers.PagedData
@@ -39,14 +41,21 @@ class SearchFeedProvider(
         )
 
         return Feed(tabs) { tab ->
-            when (tab?.id) {
-                "all" -> searchAllCategories(query, thumbnailQuality)
-                "songs" -> searchCategory(query, SearchType.SONG, thumbnailQuality)
-                "videos" -> searchCategory(query, SearchType.VIDEO, thumbnailQuality)
-                "albums" -> searchCategory(query, SearchType.ALBUM, thumbnailQuality)
-                "artists" -> searchCategory(query, SearchType.ARTIST, thumbnailQuality)
-                "playlists" -> searchCategory(query, SearchType.PLAYLIST, thumbnailQuality)
-                else -> searchAllCategories(query, thumbnailQuality)
+            val category = when (tab?.id) {
+                "all", "songs", "videos", "albums", "artists", "playlists" -> tab?.id ?: "default"
+                null -> "default"
+                else -> "other"
+            }
+            YouTubeDiagnostics.observe("search.tab.$category", searchQuery = query) {
+                when (tab?.id) {
+                    "all" -> searchAllCategories(query, thumbnailQuality)
+                    "songs" -> searchCategory(query, SearchType.SONG, thumbnailQuality)
+                    "videos" -> searchCategory(query, SearchType.VIDEO, thumbnailQuality)
+                    "albums" -> searchCategory(query, SearchType.ALBUM, thumbnailQuality)
+                    "artists" -> searchCategory(query, SearchType.ARTIST, thumbnailQuality)
+                    "playlists" -> searchCategory(query, SearchType.PLAYLIST, thumbnailQuality)
+                    else -> searchAllCategories(query, thumbnailQuality)
+                }
             }
         }
     }
@@ -97,9 +106,15 @@ class SearchFeedProvider(
         thumbnailQuality: ThumbnailProvider.Quality
     ): Feed.Data<Shelf> {
         return try {
-            val results = searchService.searchAllCategories(query, thumbnailQuality)
-            val shelves = searchService.mergeCategoryResults(results)
+            val shelves = YouTubeDiagnostics.observe("search.aggregate", searchQuery = query,
+                classify = { result: List<Shelf> -> if (result.isEmpty()) "EMPTY" else "OK" },
+                describe = { result: List<Shelf> -> "shelves=${result.size}" }) {
+                val results = searchService.searchAllCategories(query, thumbnailQuality)
+                searchService.mergeCategoryResults(results)
+            }
             shelves.toFeedData()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             println("All categories search failed: ${e.message}")
             emptyList<Shelf>().toFeedData()
@@ -114,6 +129,8 @@ class SearchFeedProvider(
         return try {
             val result = searchService.searchCategory(query, searchType, thumbnailQuality)
             result.shelves.toFeedData()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             println("${searchType.name} search failed: ${e.message}")
             emptyList<Shelf>().toFeedData()

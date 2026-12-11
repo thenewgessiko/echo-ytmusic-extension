@@ -12,3 +12,8 @@ Special thanks to **[@brahmkshatriya](https://github.com/brahmkshatriya)** for t
 
 ---
 
+## TheNewGessiko fork
+
+Maintained by [TheNewGessiko](https://github.com/thenewgessiko). Based on [TheWinner02 v1.0.3](https://github.com/TheWinner02/Echo-Youtube_Music-extension/tree/v1.0.3). Original author credits above are preserved.
+
+DEV builds are diagnostic snapshots; see the Developer settings for the session report.

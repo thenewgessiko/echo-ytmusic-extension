@@ -2,6 +2,10 @@ package dev.brahmkshatriya.echo.extension
 
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CancellationException
 import org.junit.Test
 import org.junit.Assert.*
 
@@ -32,6 +36,38 @@ class YouTubeDiagnosticsTest {
             assertFalse(report.contains(secret))
         } finally { d.configure(false) }
         assertTrue(d.report(false, Locale.ENGLISH).isBlank())
+    }
+
+    @Test fun searchTimingPrivacyAndCancellation() = runBlocking {
+        val d = YouTubeDiagnostics
+        d.configure(false); d.configure(true)
+        val secret = "private search query"
+        try {
+            d.observe("search.api.song", searchQuery = secret, classify = { "EMPTY" }, describe = { "items=0" }) { 0 }
+            d.observe("search.api.video", searchQuery = secret, describe = { "items=4" }) { 4 }
+            try {
+                withTimeout(10) { d.observe("search.api.album", searchQuery = secret) { delay(1000) } }
+                fail("Expected timeout")
+            } catch (_: TimeoutCancellationException) {}
+            try {
+                d.observe("search.api.artist", searchQuery = secret) { throw CancellationException("private cancellation") }
+                fail("Expected cancellation")
+            } catch (_: CancellationException) {}
+            val report = d.report(false, Locale.ENGLISH)
+            assertTrue(report.contains("Diagnostics schema: 2"))
+            assertTrue(report.contains("Search endpoint calls: 4"))
+            assertTrue(report.contains("Search endpoint successes: 1"))
+            assertTrue(report.contains("Search endpoint empty results: 1"))
+            assertTrue(report.contains("Search endpoint timeout cancellations: 1"))
+            assertTrue(report.contains("Search endpoint other cancellations: 1"))
+            assertTrue(report.contains("Search references assigned: 1"))
+            assertTrue(report.contains("query#1"))
+            assertTrue(report.contains("epochMs="))
+            assertTrue(report.contains("items=4"))
+            assertTrue(report.contains("Active observations: 0"))
+            assertFalse(report.contains(secret))
+            assertFalse(report.contains("private cancellation"))
+        } finally { d.configure(false) }
     }
 
     @Test fun localSettingsFallback() {

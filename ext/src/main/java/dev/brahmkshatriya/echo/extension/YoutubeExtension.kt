@@ -119,7 +119,9 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
     private suspend fun runDiagnosticAction(export: Boolean) {
         syncDiagnostics()
         val locale = diagnosticLocale()
-        val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot())
+        val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot(),
+                validationEnabled = settings.getBoolean("ytmusic_stream_validation") != false,
+                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false)
         if (report.isBlank()) {
             diagnosticStatus = YouTubeLocalization.text("disabled", locale)
             return
@@ -142,6 +144,8 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
         fun t(key: String) = YouTubeLocalization.text(key, locale)
         val general = listOf<Setting>(
         SettingSwitch(t("startupWarmup"), "ytmusic_startup_warmup", t("startupWarmupHelp"), true),
+        SettingSwitch(t("streamValidation"), "ytmusic_stream_validation", t("streamValidationHelp"), true),
+        SettingSwitch(t("streamRecovery"), "ytmusic_stream_recovery", t("streamRecoveryHelp"), true),
         SettingSwitch(
             ExtensionText.get("providers.high_thumbnail_quality_366638", "High Thumbnail Quality"),
             "high_quality",
@@ -175,7 +179,9 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
             SettingSwitch(t("diagnostics"), "ytmusic_diagnostics", t("diagHelp"), false)
         )
         if (::settings.isInitialized && settings.getBoolean("ytmusic_diagnostics") == true) {
-            val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot())
+            val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot(),
+                validationEnabled = settings.getBoolean("ytmusic_stream_validation") != false,
+                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false)
             settings.putString("ytmusic_diagnostic_report", report)
             developer.add(SettingTextInput(t("report"), "ytmusic_diagnostic_report", diagnosticStatus ?: t("reportHelp"), report))
             developer.add(SettingOnClick(t("copy"), "ytmusic_copy_diagnostic_report", t("copyHelp")) { runDiagnosticAction(false) })

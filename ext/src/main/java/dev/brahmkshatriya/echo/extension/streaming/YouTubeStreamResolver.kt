@@ -9,6 +9,7 @@ import dev.brahmkshatriya.echo.extension.RealNewPipeVideoFormatsEndpoint
 import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
 import dev.brahmkshatriya.echo.extension.utils.RetryUtils
 import dev.brahmkshatriya.echo.extension.utils.throwIfCancelled
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 
 
@@ -20,6 +21,8 @@ class YouTubeStreamResolver(
 ) {
     private val realNewPipeEndpoint by lazy { RealNewPipeVideoFormatsEndpoint() }
     private fun getRealNewPipe() = realNewPipeEndpoint
+    private val validator by lazy { StreamValidator() }
+    private data class ResolvedStream(val media: Streamable.Media, val extractor: String)
 
     internal fun prepareStartup() {
         realNewPipeEndpoint.prepareStartup()
@@ -38,7 +41,7 @@ class YouTubeStreamResolver(
     suspend fun resolveStreamable(videoId: String, preferVideos: Boolean): Streamable.Media {
         println("Loading streamable media for video ID: $videoId")
         
-        return RetryUtils.retryWithBackoff(
+        val initial = RetryUtils.retryWithBackoff(
             maxRetries = 3,
             initialDelay = 1000L,
             maxDelay = 10000L
@@ -47,11 +50,38 @@ class YouTubeStreamResolver(
                 resolveStreamableInternal(videoId, preferVideos)
             }
         }
+        // Validation/recovery is outside RetryUtils: no repeated recovery from the outer retry loop.
+        val enabled = !preferVideos && settings.getBoolean("ytmusic_stream_validation") != false
+        val recovery = settings.getBoolean("ytmusic_stream_recovery") != false
+        val resolved = validateAndRecover(initial, enabled, recovery,
+            probe = { validator.validate(it.media, videoId, it.extractor) },
+            extractAgain = {
+                // Repeat the same ordinary extractor, without changing credentials or switching clients.
+                val result = YouTubeDiagnostics.observe("stream.refresh.extract", videoId,
+                    classify = { value: ExtractionResult ->
+                        if (value is ExtractionResult.Success) "OK" else "FAILED"
+                    }) {
+                    when (initial.extractor) {
+                        "newpipe" -> tryRealNewPipeExtractor(videoId, preferVideos)
+                        "ytmkt" -> tryYtmKtEndpoint(videoId, preferVideos)
+                        "youtubeApi" -> tryYouTubeMusicApi(videoId, preferVideos)
+                        else -> ExtractionResult.Failed
+                    }
+                }
+                (result as? ExtractionResult.Success)?.let { ResolvedStream(it.media, initial.extractor) }
+            },
+            recoveryWindow = { block ->
+                YouTubeDiagnostics.observe("stream.recovery", videoId,
+                    classify = { value: ResolvedStream? -> if (value != null) "OK" else "FAILED" }) {
+                    withTimeoutOrNull(StreamValidator.RECOVERY_MS) { block() }
+                }
+            })
+        return resolved.media
     }
     
    //Three-tier fallback strategy
 
-    private suspend fun resolveStreamableInternal(videoId: String, preferVideos: Boolean): Streamable.Media {
+    private suspend fun resolveStreamableInternal(videoId: String, preferVideos: Boolean): ResolvedStream {
         throwIfCancelled()
         val errorReasons = mutableListOf<String>()
         
@@ -74,7 +104,7 @@ class YouTubeStreamResolver(
         }
         if (realNewPipeResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using RealNewPipe extractor")
-            return realNewPipeResult.media
+            return ResolvedStream(realNewPipeResult.media, "newpipe")
         } else if (realNewPipeResult is ExtractionResult.Error) {
             errorReasons.add("RealNewPipe: ${realNewPipeResult.reason}")
         }
@@ -98,7 +128,7 @@ class YouTubeStreamResolver(
         }
         if (ytmKtResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using YtmKt library")
-            return ytmKtResult.media
+            return ResolvedStream(ytmKtResult.media, "ytmkt")
         } else if (ytmKtResult is ExtractionResult.Error) {
             errorReasons.add("YtmKt: ${ytmKtResult.reason}")
         }
@@ -122,7 +152,7 @@ class YouTubeStreamResolver(
         }
         if (youtubeMusicResult is ExtractionResult.Success) {
             println("Successfully loaded streamable media using YouTube Music API")
-            return youtubeMusicResult.media
+            return ResolvedStream(youtubeMusicResult.media, "youtubeApi")
         } else if (youtubeMusicResult is ExtractionResult.Error) {
             errorReasons.add("YouTube Music API: ${youtubeMusicResult.reason}")
         }

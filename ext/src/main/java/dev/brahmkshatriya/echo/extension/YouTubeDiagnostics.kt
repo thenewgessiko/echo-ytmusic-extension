@@ -11,11 +11,12 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.5"
+    private const val VERSION = "v1.0.0-dev.6"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
     private var generation = 0L
+    private var streamSalt = java.util.UUID.randomUUID().toString()
     private var start = System.nanoTime()
     private var startEpochMs = System.currentTimeMillis()
     private var querySequence = 0
@@ -34,6 +35,7 @@ internal object YouTubeDiagnostics {
         if (value == enabled) return
         enabled = value
         generation++
+        streamSalt = java.util.UUID.randomUUID().toString()
         start = System.nanoTime()
         startEpochMs = System.currentTimeMillis()
         querySequence = 0; queries.clear()
@@ -140,6 +142,12 @@ internal object YouTubeDiagnostics {
                 "OVERSIZE", "BYPASS", "RESET", "LAST_WAITER_CANCELLED")) return
         count("search.cache.$outcome")
     }
+    @Synchronized fun streamFingerprint(url: String): String {
+        if (!enabled) return "n/a"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((streamSalt + url).toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+    }
     @Synchronized fun httpStatus(status: Int) {
         if (!enabled) return
         count("newpipe.http.total")
@@ -161,18 +169,32 @@ internal object YouTubeDiagnostics {
     }
     @Synchronized fun report(signedIn: Boolean, locale: Locale,
         warmup: dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot =
-            dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot()
+            dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot(),
+        validationEnabled: Boolean = true,
+        recoveryEnabled: Boolean = true
     ): String = buildString {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 5")
+        appendLine("Diagnostics schema: 6")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
         appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
         appendLine("Diagnostic Mode: enabled")
-        appendLine("Smart Stream Recovery: not implemented")
+        appendLine("Smart Stream Validation: ${if (validationEnabled) "enabled" else "disabled"}")
+        appendLine("Smart Stream Recovery: ${if (!validationEnabled) "inactive (validation disabled)" else if (recoveryEnabled) "enabled" else "disabled"}")
+        appendLine("Stream validation policy: first returned progressive audio source; GET range 0-0; 1000ms probe; 3500ms cooperative refresh window; no redirects")
+        appendLine("Stream validation requests: ${counters["stream.validation.started"] ?: 0}")
+        appendLine("Stream validation successes: ${counters["stream.validation.OK"] ?: 0}")
+        appendLine("Stream validation HTTP 403: ${counters["stream.validation.HTTP_403"] ?: 0}")
+        appendLine("Stream validation HTTP 429: ${counters["stream.validation.HTTP_429"] ?: 0}")
+        appendLine("Stream validation timeouts: ${counters["stream.validation.TIMEOUT"] ?: 0}")
+        appendLine("Stream validation cancellations: ${(counters["stream.validation.CANCELLED"] ?: 0) + (counters["stream.validation.TIMEOUT_CANCELLED"] ?: 0)}")
+        appendLine("Stream recovery attempts: ${counters["stream.recovery.started"] ?: 0}")
+        appendLine("Stream recovery successes: ${counters["stream.recovery.OK"] ?: 0}")
+        appendLine("Stream recovery unsuccessful or unconfirmed: ${counters["stream.recovery.FAILED"] ?: 0}")
+        appendLine("Stream recovery cancellations: ${(counters["stream.recovery.CANCELLED"] ?: 0) + (counters["stream.recovery.TIMEOUT_CANCELLED"] ?: 0)}")
         appendLine("Smart Cancellation Handling: enabled")
         appendLine("Smart Startup Warmup: ${warmup.status.name}")
         appendLine("Startup warmup duration ms: ${warmup.durationMs?.toString() ?: "n/a"}")
@@ -216,6 +238,12 @@ internal object YouTubeDiagnostics {
         appendLine("Recent events (${events.size}/$LIMIT):")
         events.forEach { appendLine(it) }
         appendLine("Player HTTP responses are not directly observable.")
+        appendLine("A successful validation means one byte was readable with the probe client at that moment; it does not guarantee playback.")
+        appendLine("Only the first returned progressive audio source is probed; the player may select a different quality.")
+        appendLine("URL fingerprints are salted per diagnostics session; presence flags do not prove signature validity or explain HTTP 403.")
+        appendLine("Validation uses a separate HTTP client; explicit source headers are preserved, but player defaults and timing may differ.")
+        appendLine("Non-403 probe failures are inconclusive; no automatic recovery on 429, redirect, timeout, or other probe errors.")
+        appendLine("Recovery is a single ordinary re-extraction by the same extractor, and must validate successfully. Its timeout is cooperative.")
         appendLine("A resolution recovery is not proof of playback recovery.")
         appendLine("Playback signals depend on host tracker callbacks.")
         appendLine("Nested operation counters may overlap; feed creation is not page retrieval.")

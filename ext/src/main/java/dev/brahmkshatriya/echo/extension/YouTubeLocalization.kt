@@ -370,7 +370,26 @@ internal object YouTubeLocalization {
         "ar" to listOf("تهيئة ذكية عند البدء", "يجهّز المكونات المحلية عند تحميل الإضافة. دون عمليات بحث أو طلبات صوت تلقائية. أعد تشغيل Echo للتطبيق.")
     )
 
+    private val streamLabels = mapOf(
+        "en" to listOf("Smart Stream Validation", "Check the first audio source before playback. Adds one short network request.", "Smart Stream Recovery", "On a detected 403, repeat the normal extraction once. Requires stream validation."),
+        "it" to listOf("Smart Stream Validation", "Verifica la prima sorgente audio prima della riproduzione. Aggiunge una breve richiesta di rete.", "Smart Stream Recovery", "In caso di 403 rilevato, ripete una sola volta la normale estrazione. Richiede la validazione."),
+        "fr" to listOf("Validation intelligente du flux", "Vérifie la première source audio avant la lecture. Ajoute une courte requête réseau.", "Récupération intelligente du flux", "En cas de 403 détecté, répète une fois l’extraction normale. Nécessite la validation."),
+        "es" to listOf("Validación inteligente del flujo", "Comprueba la primera fuente de audio antes de reproducir. Añade una breve solicitud de red.", "Recuperación inteligente del flujo", "Si se detecta un 403, repite una vez la extracción normal. Requiere validación."),
+        "de" to listOf("Intelligente Stream-Prüfung", "Prüft die erste Audioquelle vor der Wiedergabe. Fügt eine kurze Netzwerkanfrage hinzu.", "Intelligente Stream-Wiederherstellung", "Bei erkanntem 403 wird die normale Extraktion einmal wiederholt. Erfordert die Prüfung."),
+        "pt" to listOf("Validação inteligente do fluxo", "Verifica a primeira fonte de áudio antes da reprodução. Adiciona uma breve solicitação de rede.", "Recuperação inteligente do fluxo", "Ao detetar um 403, repete uma vez a extração normal. Requer validação."),
+        "ru" to listOf("Умная проверка потока", "Проверяет первый источник аудио перед воспроизведением. Добавляет короткий сетевой запрос.", "Умное восстановление потока", "При обнаружении 403 повторяет обычное извлечение один раз. Требуется проверка."),
+        "pl" to listOf("Inteligentna weryfikacja strumienia", "Sprawdza pierwsze źródło audio przed odtwarzaniem. Dodaje krótkie żądanie sieciowe.", "Inteligentne odzyskiwanie strumienia", "Po wykryciu 403 jednokrotnie powtarza zwykłą ekstrakcję. Wymaga weryfikacji."),
+        "tr" to listOf("Akıllı akış doğrulama", "Oynatmadan önce ilk ses kaynağını kontrol eder. Kısa bir ağ isteği ekler.", "Akıllı akış kurtarma", "403 algılandığında normal çıkarma işlemini bir kez tekrarlar. Doğrulama gerektirir."),
+        "ja" to listOf("スマートストリーム検証", "再生前に最初の音声ソースを確認します。短いネットワークリクエストが追加されます。", "スマートストリーム復旧", "403 を検出すると通常の抽出を一度だけ繰り返します。検証が必要です。"),
+        "zh" to listOf("智能流验证", "播放前检查首个音频源。增加一次短暂的网络请求。", "智能流恢复", "检测到 403 时正常重新提取一次。需要启用流验证。"),
+        "ko" to listOf("스마트 스트림 검증", "재생 전에 첫 번째 오디오 소스를 확인합니다. 짧은 네트워크 요청을 추가합니다.", "스마트 스트림 복구", "403을 감지하면 정상 추출을 한 번 반복합니다. 검증이 필요합니다."),
+        "ar" to listOf("التحقق الذكي من البث", "يتحقق من مصدر الصوت الأول قبل التشغيل. يضيف طلب شبكة قصيراً.", "الاسترداد الذكي للبث", "عند اكتشاف 403، يكرر الاستخراج العادي مرة واحدة. يتطلب التحقق.")
+    )
     fun text(key: String, locale: Locale): String {
+        val streamIndex = listOf("streamValidation", "streamValidationHelp", "streamRecovery", "streamRecoveryHelp").indexOf(key)
+        if (streamIndex >= 0) {
+            return (streamLabels[locale.language.lowercase(Locale.ROOT)] ?: streamLabels.getValue("en"))[streamIndex]
+        }
         if (key == "startupWarmup" || key == "startupWarmupHelp") {
             val values = warmupLabels[locale.language.lowercase(Locale.ROOT)] ?: warmupLabels.getValue("en")
             return values[if (key == "startupWarmup") 0 else 1]

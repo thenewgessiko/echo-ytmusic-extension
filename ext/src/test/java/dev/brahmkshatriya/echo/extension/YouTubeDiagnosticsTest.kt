@@ -54,7 +54,7 @@ class YouTubeDiagnosticsTest {
                 fail("Expected cancellation")
             } catch (_: CancellationException) {}
             val report = d.report(false, Locale.ENGLISH)
-            assertTrue(report.contains("Diagnostics schema: 5"))
+            assertTrue(report.contains("Diagnostics schema: 6"))
             assertTrue(report.contains("Search endpoint calls: 4"))
             assertTrue(report.contains("Search endpoint successes: 1"))
             assertTrue(report.contains("Search endpoint empty results: 1"))
@@ -100,7 +100,29 @@ class YouTubeDiagnosticsTest {
         } finally { d.configure(false) }
     }
 
+    @Test fun streamFingerprintsAndProbeReport() = runBlocking {
+        val d = YouTubeDiagnostics
+        d.configure(false); d.configure(true)
+        val secret = "https://example.invalid/audio?sig=private-secret"
+        try {
+            val first = d.streamFingerprint(secret)
+            assertEquals(first, d.streamFingerprint(secret))
+            assertTrue(first != d.streamFingerprint(secret + "x"))
+            d.observe("stream.validation", "private-track", classify = { "HTTP_403" }, describe = { "source=$first" }) { 403 }
+            d.observe("stream.recovery", "private-track", classify = { "OK" }) { true }
+            val report = d.report(false, Locale.ENGLISH, validationEnabled = true, recoveryEnabled = true)
+            assertTrue(report.contains("Stream validation HTTP 403: 1"))
+            assertTrue(report.contains("Stream recovery successes: 1"))
+            assertFalse(report.contains(secret))
+            assertFalse(report.contains("private-track"))
+            d.configure(false); d.configure(true)
+            assertTrue(first != d.streamFingerprint(secret))
+        } finally { d.configure(false) }
+    }
+
     @Test fun localSettingsFallback() {
+        assertEquals("Smart Stream Validation", YouTubeLocalization.text("streamValidation", Locale.ITALIAN))
+        assertEquals("Smart Stream Recovery", YouTubeLocalization.text("streamRecovery", Locale("xx")))
         assertEquals("Smart Startup Warmup", YouTubeLocalization.text("startupWarmup", Locale.ITALIAN))
         assertTrue(YouTubeLocalization.text("startupWarmupHelp", Locale.ITALIAN).contains("Riavvia Echo"))
         assertTrue(YouTubeLocalization.text("startupWarmupHelp", Locale("xx")).contains("Restart Echo"))

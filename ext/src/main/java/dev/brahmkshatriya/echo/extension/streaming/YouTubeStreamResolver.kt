@@ -7,6 +7,7 @@ import dev.brahmkshatriya.echo.common.models.Streamable
 import dev.brahmkshatriya.echo.common.settings.Settings
 import dev.brahmkshatriya.echo.extension.RealNewPipeVideoFormatsEndpoint
 import dev.brahmkshatriya.echo.extension.YouTubeDiagnostics
+import dev.brahmkshatriya.echo.extension.YouTubeLocalization
 import dev.brahmkshatriya.echo.extension.utils.RetryUtils
 import dev.brahmkshatriya.echo.extension.utils.throwIfCancelled
 import kotlinx.coroutines.withTimeoutOrNull
@@ -35,15 +36,41 @@ class YouTubeStreamResolver(
     private val maxVideoQuality: Int
         get() = settings.getString("video_quality")?.toIntOrNull() ?: 480  
 
-    private val maxAudioQuality: Int
-        get() = settings.getString("audio_quality")?.toIntOrNull() ?: 256
+    /** Apply the same preference to initial and refreshed audio before validation.
+     * All mode preserves the complete extracted list and its ordering; video preference wins.
+     */
+    private suspend fun selectAudioMedia(media: Streamable.Media, preference: AudioSourcePreference,
+        preferVideos: Boolean, videoId: String, phase: String): Streamable.Media? {
+        val server = media as? Streamable.Media.Server
+        val mode = preference.mode(preferVideos)
+        return YouTubeDiagnostics.observe<Streamable.Media?>("stream.sourceSelection", videoId,
+            classify = { value -> if (value == null) "UNAVAILABLE" else "OK" },
+            describe = { value ->
+                "phase=$phase mode=$mode selectedItag=${if (mode == "single") preference.itag.toString() else "none"}" +
+                    " extracted=${server?.sources?.size ?: 0} returned=${(value as? Streamable.Media.Server)?.sources?.size ?: 0}"
+            }) {
+            throwIfCancelled()
+            if (!preference.single || preferVideos) media
+            else if (server == null || server.merged) null
+            else {
+                val selected = preference.select(server.sources, false) { candidate ->
+                    (candidate as? Streamable.Source.Http)?.takeIf {
+                        !it.isVideo && !it.isLive && it.type == Streamable.SourceType.Progressive
+                    }?.let { audioSourceItag(it.request.url) }
+                }
+                if (selected.isEmpty()) null else server.copy(sources = selected)
+            }
+        }
+    }
 
     suspend fun resolveStreamable(videoId: String, preferVideos: Boolean): Streamable.Media {
         val resolutionDeadline = deadlineAfterMs(System.nanoTime(), RESOLUTION_TARGET_MS)
         var refreshDeadline = resolutionDeadline
         println("Loading streamable media for video ID: $videoId")
         
-        val initial = RetryUtils.retryWithBackoff(
+        val preference = AudioSourcePreference.from(settings.getBoolean(AudioSourcePreference.SINGLE_KEY),
+            settings.getString(AudioSourcePreference.ITAG_KEY))
+        val extracted = RetryUtils.retryWithBackoff(
             maxRetries = 3,
             initialDelay = 1000L,
             maxDelay = 10000L
@@ -52,6 +79,9 @@ class YouTubeStreamResolver(
                 resolveStreamableInternal(videoId, preferVideos)
             }
         }
+        val selected = selectAudioMedia(extracted.media, preference, preferVideos, videoId, "initial")
+            ?: throw IllegalStateException(YouTubeLocalization.text("fixedAudioQualityUnavailable", ExtensionText.locale()) + " " + preference.label)
+        val initial = extracted.copy(media = selected)
         // Validation/recovery is outside RetryUtils: no repeated recovery from the outer retry loop.
         val enabled = !preferVideos && settings.getBoolean("ytmusic_stream_validation") != false
         val recovery = settings.getBoolean("ytmusic_stream_recovery") != false
@@ -72,7 +102,10 @@ class YouTubeStreamResolver(
                         }
                     }
                 }
-                (result as? ExtractionResult.Success)?.let { ResolvedStream(it.media, initial.extractor) }
+                (result as? ExtractionResult.Success)?.let { refreshed ->
+                    selectAudioMedia(refreshed.media, preference, preferVideos, videoId, "refresh")
+                        ?.let { ResolvedStream(it, initial.extractor) }
+                }
             },
             repair = { before, after, targets ->
                 val result = validator.repair(before.media, after.media, targets, videoId, before.extractor, refreshDeadline)
@@ -255,14 +288,9 @@ class YouTubeStreamResolver(
                 return ExtractionResult.Failed
             }
 
-            val filteredAudioFormats = if (maxAudioQuality < Int.MAX_VALUE) {
-                audioFormats.filter { format ->
-                    val kbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
-                    kbps <= maxAudioQuality || kbps == 0
-                }.ifEmpty { audioFormats }
-            } else audioFormats
+            // Exact source preference is applied centrally, before validation and recovery.
             
-            val audioSources = filteredAudioFormats.map { format ->
+            val audioSources = audioFormats.map { format ->
                 val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
                 Streamable.Source.Http(
                     request = NetworkRequest(url = format.url!!),
@@ -272,7 +300,7 @@ class YouTubeStreamResolver(
                 )
             }
             
-            println("RealNewPipe Returning ${audioSources.size} audio-only sources (max ${maxAudioQuality}kbps)")
+            println("RealNewPipe Returning ${audioSources.size} audio-only sources before preference filtering")
             return ExtractionResult.Success(Streamable.Media.Server(audioSources, merged = false))
         } catch (e: Exception) {
             throwIfCancelled(e)
@@ -354,14 +382,9 @@ class YouTubeStreamResolver(
                 return ExtractionResult.Error(ExtensionText.get("providers.no_audio_streams_available_9c8472", "No audio streams available"))
             }
 
-            val filteredAudioFormats = if (maxAudioQuality < Int.MAX_VALUE) {
-                audioFormats.filter { format ->
-                    val kbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
-                    kbps <= maxAudioQuality || kbps == 0
-                }.ifEmpty { audioFormats }
-            } else audioFormats
+            // Exact source preference is applied centrally, before validation and recovery.
             
-            val audioSources = filteredAudioFormats.map { format ->
+            val audioSources = audioFormats.map { format ->
                 val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
                 Streamable.Source.Http(
                     request = NetworkRequest(url = format.url!!),
@@ -430,14 +453,9 @@ class YouTubeStreamResolver(
                 return ExtractionResult.Error("No audio sources found in YouTube Music API response")
             }
 
-            val filteredAudioFormats = if (maxAudioQuality < Int.MAX_VALUE) {
-                audioFormats.filter { format ->
-                    val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 128
-                    bitrateKbps <= maxAudioQuality
-                }.ifEmpty { audioFormats }
-            } else audioFormats
+            // Exact source preference is applied centrally, before validation and recovery.
             
-            val audioSources = filteredAudioFormats.map { format ->
+            val audioSources = audioFormats.map { format ->
                 val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 128
                 Streamable.Source.Http(
                     request = NetworkRequest(url = format.url!!),

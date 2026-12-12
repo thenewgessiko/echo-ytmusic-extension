@@ -54,7 +54,7 @@ class YouTubeDiagnosticsTest {
                 fail("Expected cancellation")
             } catch (_: CancellationException) {}
             val report = d.report(false, Locale.ENGLISH)
-            assertTrue(report.contains("Diagnostics schema: 9"))
+            assertTrue(report.contains("Diagnostics schema: 10"))
             assertTrue(report.contains("Search endpoint calls: 4"))
             assertTrue(report.contains("Search endpoint successes: 1"))
             assertTrue(report.contains("Search endpoint empty results: 1"))

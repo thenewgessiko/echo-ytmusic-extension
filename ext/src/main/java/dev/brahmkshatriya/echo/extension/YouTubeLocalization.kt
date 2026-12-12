@@ -386,6 +386,7 @@ internal object YouTubeLocalization {
         "ar" to listOf("التحقق الذكي من البث", "يتحقق من خمسة مصادر صوتية كحد أقصى قبل التشغيل ضمن مهلة شبكة قصيرة مشتركة.", "الاسترداد الذكي للبث", "إذا أعاد مصدر الرمز 403، يكرر الاستخراج العادي مرة واحدة ويستبدل فقط التنسيقات المطابقة التي تم التحقق منها. يتطلب التحقق.")
     )
     fun text(key: String, locale: Locale): String {
+        AudioQualityLabels.text(key, locale)?.let { return it }
         val streamIndex = listOf("streamValidation", "streamValidationHelp", "streamRecovery", "streamRecoveryHelp").indexOf(key)
         if (streamIndex >= 0) {
             return (streamLabels[locale.language.lowercase(Locale.ROOT)] ?: streamLabels.getValue("en"))[streamIndex]

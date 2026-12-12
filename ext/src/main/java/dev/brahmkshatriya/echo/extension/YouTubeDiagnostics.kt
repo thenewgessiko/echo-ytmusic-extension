@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.9"
+    private const val VERSION = "v1.0.0-dev.10"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -171,17 +171,23 @@ internal object YouTubeDiagnostics {
         warmup: dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot =
             dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot(),
         validationEnabled: Boolean = true,
-        recoveryEnabled: Boolean = true
+        recoveryEnabled: Boolean = true,
+        audioPreference: dev.brahmkshatriya.echo.extension.streaming.AudioSourcePreference =
+            dev.brahmkshatriya.echo.extension.streaming.AudioSourcePreference.from(null, null)
     ): String = buildString {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 9")
+        appendLine("Diagnostics schema: 10")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
         appendLine("Session: ${if (signedIn) "signed in" else "guest"}")
         appendLine("Diagnostic Mode: enabled")
+        appendLine("Single Quality Preference: ${if (audioPreference.single) "enabled" else "disabled"}")
+        appendLine("Selected audio ITAG: ${audioPreference.itag} (ignored in all-source or video-preferred mode)")
+        appendLine("Audio source selections: ${counters["stream.sourceSelection.OK"] ?: 0}")
+        appendLine("Audio source selections unavailable: ${counters["stream.sourceSelection.UNAVAILABLE"] ?: 0}")
         appendLine("Smart Stream Validation: ${if (validationEnabled) "enabled" else "disabled"}")
         appendLine("Smart Stream Recovery: ${if (!validationEnabled) "inactive (validation disabled)" else if (recoveryEnabled) "enabled" else "disabled"}")
         appendLine("Stream validation policy: up to 5 source indices (first/highest/lowest, then fill; priority scheduling); initial GET without injected Range; 1000ms shared probe budget; one safe HTTPS CDN redirect; 5900ms soft resolution target; 3500ms maximum recovery window; 250ms reserved for verification; up to 3 concurrent recovery probes; 100ms grace after priority confirmation")
@@ -254,6 +260,7 @@ internal object YouTubeDiagnostics {
         counters.toSortedMap().forEach { (key, value) -> appendLine("$key: $value") }
         appendLine("Recent events (${events.size}/$LIMIT):")
         events.forEach { appendLine(it) }
+        appendLine("Source preference applies before validation and to refreshed extraction. All mode returns all extracted audio sources; single mode returns only the selected ITAG or reports unavailable. Video preference takes precedence. Selection events include extracted/returned counts; they do not prove actual player playback.")
         appendLine("Player HTTP responses are not directly observable.")
         appendLine("A successful candidate probe means one byte was readable with an initial GET at that moment; it does not guarantee playback. The client may buffer additional bytes before cancellation.")
         appendLine("Up to five source indices are sampled without reordering; the actual player index is unknown. Group OK requires full coverage and all probes OK. PARTIAL means all sampled probes OK but incomplete coverage. MIXED may contain individual HTTP 403 outcomes.")

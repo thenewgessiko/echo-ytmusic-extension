@@ -61,6 +61,7 @@ import dev.brahmkshatriya.echo.extension.endpoints.GoogleAccountResponse
 import dev.brahmkshatriya.echo.extension.utils.CookieParser
 import dev.brahmkshatriya.echo.extension.providers.ExtensionComponents
 import dev.brahmkshatriya.echo.extension.utils.StartupWarmup
+import dev.brahmkshatriya.echo.extension.streaming.AudioSourcePreference
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiAuthenticationState
 import dev.toastbits.ytmkt.model.external.PlaylistEditor
@@ -121,7 +122,9 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
         val locale = diagnosticLocale()
         val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot(),
                 validationEnabled = settings.getBoolean("ytmusic_stream_validation") != false,
-                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false)
+                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false,
+                audioPreference = AudioSourcePreference.from(settings.getBoolean(AudioSourcePreference.SINGLE_KEY),
+                    settings.getString(AudioSourcePreference.ITAG_KEY)))
         if (report.isBlank()) {
             diagnosticStatus = YouTubeLocalization.text("disabled", locale)
             return
@@ -166,13 +169,14 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
             entryValues = listOf("360", "480", "720", "999999"),
             defaultEntryIndex = 1
         ),
+        SettingSwitch(t("singleQuality"), AudioSourcePreference.SINGLE_KEY, t("singleQualityHelp"), false),
         SettingList(
-            ExtensionText.get("providers.audio_quality_25b5fc", "Audio Quality"),
-            "audio_quality",
-            ExtensionText.get("providers.maximum_audio_bitrate_for_playback_higher_qualit_c61efe", "Maximum audio bitrate for playback. Higher quality uses more data."),
-            entryTitles = listOf(ExtensionText.get("providers.low_64_kbps_0d30be", "Low (64 kbps)"), ExtensionText.get("providers.standard_128_kbps_78c5aa", "Standard (128 kbps)"), ExtensionText.get("providers.high_opus_160_256_kbps_c2503e", "High / Opus (160-256 kbps)"), ExtensionText.get("providers.best_available_23784f", "Best Available")),
-            entryValues = listOf("64", "128", "256", "999999"),
-            defaultEntryIndex = 2
+            t("fixedAudioQuality"),
+            AudioSourcePreference.ITAG_KEY,
+            t("fixedAudioQualityHelp"),
+            entryTitles = AudioSourcePreference.formats.values.toList(),
+            entryValues = AudioSourcePreference.formats.keys.map { it.toString() },
+            defaultEntryIndex = 0
         )
         )
         val developer = mutableListOf<Setting>(
@@ -181,7 +185,9 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
         if (::settings.isInitialized && settings.getBoolean("ytmusic_diagnostics") == true) {
             val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot(),
                 validationEnabled = settings.getBoolean("ytmusic_stream_validation") != false,
-                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false)
+                recoveryEnabled = settings.getBoolean("ytmusic_stream_recovery") != false,
+                audioPreference = AudioSourcePreference.from(settings.getBoolean(AudioSourcePreference.SINGLE_KEY),
+                    settings.getString(AudioSourcePreference.ITAG_KEY)))
             settings.putString("ytmusic_diagnostic_report", report)
             developer.add(SettingTextInput(t("report"), "ytmusic_diagnostic_report", diagnosticStatus ?: t("reportHelp"), report))
             developer.add(SettingOnClick(t("copy"), "ytmusic_copy_diagnostic_report", t("copyHelp")) { runDiagnosticAction(false) })

@@ -3,7 +3,7 @@ package dev.brahmkshatriya.echo.extension.streaming
 import dev.brahmkshatriya.echo.extension.utils.throwIfCancelled
 
 internal enum class ValidationStatus {
-    OK, HTTP_403, HTTP_429, REDIRECT, HTTP_OTHER, INVALID_RESPONSE, TIMEOUT, IO, SKIPPED
+    OK, HTTP_403, HTTP_429, REDIRECT, HTTP_OTHER, INVALID_RESPONSE, TIMEOUT, IO, SKIPPED, MIXED, PARTIAL
 }
 
 /** A single ordinary refresh, only on an observed 403. No recursive retry. */

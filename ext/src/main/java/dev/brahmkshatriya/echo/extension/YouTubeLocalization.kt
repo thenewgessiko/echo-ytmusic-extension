@@ -371,19 +371,19 @@ internal object YouTubeLocalization {
     )
 
     private val streamLabels = mapOf(
-        "en" to listOf("Smart Stream Validation", "Check the first audio source before playback. Adds one short network request.", "Smart Stream Recovery", "On a detected 403, repeat the normal extraction once. Requires stream validation."),
-        "it" to listOf("Smart Stream Validation", "Verifica la prima sorgente audio prima della riproduzione. Aggiunge una breve richiesta di rete.", "Smart Stream Recovery", "In caso di 403 rilevato, ripete una sola volta la normale estrazione. Richiede la validazione."),
-        "fr" to listOf("Validation intelligente du flux", "Vérifie la première source audio avant la lecture. Ajoute une courte requête réseau.", "Récupération intelligente du flux", "En cas de 403 détecté, répète une fois l’extraction normale. Nécessite la validation."),
-        "es" to listOf("Validación inteligente del flujo", "Comprueba la primera fuente de audio antes de reproducir. Añade una breve solicitud de red.", "Recuperación inteligente del flujo", "Si se detecta un 403, repite una vez la extracción normal. Requiere validación."),
-        "de" to listOf("Intelligente Stream-Prüfung", "Prüft die erste Audioquelle vor der Wiedergabe. Fügt eine kurze Netzwerkanfrage hinzu.", "Intelligente Stream-Wiederherstellung", "Bei erkanntem 403 wird die normale Extraktion einmal wiederholt. Erfordert die Prüfung."),
-        "pt" to listOf("Validação inteligente do fluxo", "Verifica a primeira fonte de áudio antes da reprodução. Adiciona uma breve solicitação de rede.", "Recuperação inteligente do fluxo", "Ao detetar um 403, repete uma vez a extração normal. Requer validação."),
-        "ru" to listOf("Умная проверка потока", "Проверяет первый источник аудио перед воспроизведением. Добавляет короткий сетевой запрос.", "Умное восстановление потока", "При обнаружении 403 повторяет обычное извлечение один раз. Требуется проверка."),
-        "pl" to listOf("Inteligentna weryfikacja strumienia", "Sprawdza pierwsze źródło audio przed odtwarzaniem. Dodaje krótkie żądanie sieciowe.", "Inteligentne odzyskiwanie strumienia", "Po wykryciu 403 jednokrotnie powtarza zwykłą ekstrakcję. Wymaga weryfikacji."),
-        "tr" to listOf("Akıllı akış doğrulama", "Oynatmadan önce ilk ses kaynağını kontrol eder. Kısa bir ağ isteği ekler.", "Akıllı akış kurtarma", "403 algılandığında normal çıkarma işlemini bir kez tekrarlar. Doğrulama gerektirir."),
-        "ja" to listOf("スマートストリーム検証", "再生前に最初の音声ソースを確認します。短いネットワークリクエストが追加されます。", "スマートストリーム復旧", "403 を検出すると通常の抽出を一度だけ繰り返します。検証が必要です。"),
-        "zh" to listOf("智能流验证", "播放前检查首个音频源。增加一次短暂的网络请求。", "智能流恢复", "检测到 403 时正常重新提取一次。需要启用流验证。"),
-        "ko" to listOf("스마트 스트림 검증", "재생 전에 첫 번째 오디오 소스를 확인합니다. 짧은 네트워크 요청을 추가합니다.", "스마트 스트림 복구", "403을 감지하면 정상 추출을 한 번 반복합니다. 검증이 필요합니다."),
-        "ar" to listOf("التحقق الذكي من البث", "يتحقق من مصدر الصوت الأول قبل التشغيل. يضيف طلب شبكة قصيراً.", "الاسترداد الذكي للبث", "عند اكتشاف 403، يكرر الاستخراج العادي مرة واحدة. يتطلب التحقق.")
+        "en" to listOf("Smart Stream Validation", "Checks up to three audio sources with a short initial GET before playback.", "Smart Stream Recovery", "Repeats normal extraction once only if every available source returns 403. Requires validation."),
+        "it" to listOf("Smart Stream Validation", "Verifica fino a tre sorgenti audio con una breve GET iniziale prima della riproduzione.", "Smart Stream Recovery", "Ripete la normale estrazione una sola volta solo se tutte le sorgenti disponibili restituiscono 403. Richiede la validazione."),
+        "fr" to listOf("Validation intelligente du flux", "Vérifie jusqu’à trois sources audio par une courte requête GET initiale avant la lecture.", "Récupération intelligente du flux", "Répète une fois l’extraction normale uniquement si toutes les sources disponibles renvoient 403. Nécessite la validation."),
+        "es" to listOf("Validación inteligente del flujo", "Comprueba hasta tres fuentes de audio con una breve solicitud GET inicial antes de reproducir.", "Recuperación inteligente del flujo", "Repite una vez la extracción normal solo si todas las fuentes disponibles devuelven 403. Requiere validación."),
+        "de" to listOf("Intelligente Stream-Prüfung", "Prüft bis zu drei Audioquellen mit einer kurzen initialen GET-Anfrage vor der Wiedergabe.", "Intelligente Stream-Wiederherstellung", "Wiederholt die normale Extraktion einmal, nur wenn alle verfügbaren Quellen 403 zurückgeben. Erfordert die Prüfung."),
+        "pt" to listOf("Validação inteligente do fluxo", "Verifica até três fontes de áudio com um breve pedido GET inicial antes da reprodução.", "Recuperação inteligente do fluxo", "Repete a extração normal uma vez apenas se todas as fontes disponíveis devolverem 403. Requer validação."),
+        "ru" to listOf("Умная проверка потока", "Проверяет до трёх источников аудио коротким начальным GET-запросом перед воспроизведением.", "Умное восстановление потока", "Повторяет обычное извлечение один раз, только если все доступные источники возвращают 403. Требуется проверка."),
+        "pl" to listOf("Inteligentna weryfikacja strumienia", "Sprawdza do trzech źródeł audio krótkim początkowym żądaniem GET przed odtwarzaniem.", "Inteligentne odzyskiwanie strumienia", "Powtarza zwykłą ekstrakcję raz, tylko gdy wszystkie dostępne źródła zwracają 403. Wymaga weryfikacji."),
+        "tr" to listOf("Akıllı akış doğrulama", "Oynatmadan önce üç adede kadar ses kaynağını kısa bir ilk GET isteğiyle kontrol eder.", "Akıllı akış kurtarma", "Yalnızca tüm mevcut kaynaklar 403 döndürürse normal çıkarma işlemini bir kez tekrarlar. Doğrulama gerektirir."),
+        "ja" to listOf("スマートストリーム検証", "再生前に最大3つの音声ソースを短い初回GETリクエストで確認します。", "スマートストリーム復旧", "利用可能な全ソースが403を返した場合のみ、通常の抽出を一度繰り返します。検証が必要です。"),
+        "zh" to listOf("智能流验证", "播放前通过简短的初始 GET 请求检查最多三个音频源。", "智能流恢复", "仅当所有可用源均返回 403 时正常重新提取一次。需要启用流验证。"),
+        "ko" to listOf("스마트 스트림 검증", "재생 전에 짧은 초기 GET 요청으로 최대 세 개의 오디오 소스를 확인합니다.", "스마트 스트림 복구", "사용 가능한 모든 소스가 403을 반환할 때만 정상 추출을 한 번 반복합니다. 검증이 필요합니다."),
+        "ar" to listOf("التحقق الذكي من البث", "يتحقق من ثلاثة مصادر صوتية كحد أقصى بطلب GET أولي قصير قبل التشغيل.", "الاسترداد الذكي للبث", "يكرر الاستخراج العادي مرة واحدة فقط إذا أعادت جميع المصادر المتاحة 403. يتطلب التحقق.")
     )
     fun text(key: String, locale: Locale): String {
         val streamIndex = listOf("streamValidation", "streamValidationHelp", "streamRecovery", "streamRecoveryHelp").indexOf(key)

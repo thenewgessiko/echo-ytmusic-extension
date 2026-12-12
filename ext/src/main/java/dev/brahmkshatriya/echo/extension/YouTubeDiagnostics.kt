@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.6"
+    private const val VERSION = "v1.0.0-dev.7"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -176,7 +176,7 @@ internal object YouTubeDiagnostics {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 6")
+        appendLine("Diagnostics schema: 7")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
@@ -184,10 +184,21 @@ internal object YouTubeDiagnostics {
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Validation: ${if (validationEnabled) "enabled" else "disabled"}")
         appendLine("Smart Stream Recovery: ${if (!validationEnabled) "inactive (validation disabled)" else if (recoveryEnabled) "enabled" else "disabled"}")
-        appendLine("Stream validation policy: first returned progressive audio source; GET range 0-0; 1000ms probe; 3500ms cooperative refresh window; no redirects")
+        appendLine("Stream validation policy: up to 3 source indices (first/highest/lowest, then fill); initial GET without injected Range; shared 1000ms cooperative probe budget; 3500ms cooperative refresh window; no redirects")
         appendLine("Stream validation requests: ${counters["stream.validation.started"] ?: 0}")
         appendLine("Stream validation successes: ${counters["stream.validation.OK"] ?: 0}")
         appendLine("Stream validation HTTP 403: ${counters["stream.validation.HTTP_403"] ?: 0}")
+        appendLine("Stream validation mixed outcomes: ${counters["stream.validation.MIXED"] ?: 0}")
+        appendLine("Stream validation partial coverage: ${counters["stream.validation.PARTIAL"] ?: 0}")
+        appendLine("Stream candidate probes: ${counters["stream.probe.started"] ?: 0}")
+        appendLine("Stream candidate successes: ${counters["stream.probe.OK"] ?: 0}")
+        appendLine("Stream candidate HTTP 403: ${counters["stream.probe.HTTP_403"] ?: 0}")
+        appendLine("Stream candidate HTTP 429: ${counters["stream.probe.HTTP_429"] ?: 0}")
+        appendLine("Stream candidate timeouts: ${counters["stream.probe.TIMEOUT"] ?: 0}")
+        appendLine("Stream candidate I/O: ${counters["stream.probe.IO"] ?: 0}")
+        appendLine("Stream candidate redirects: ${counters["stream.probe.REDIRECT"] ?: 0}")
+        appendLine("Stream candidate skipped: ${counters["stream.probe.SKIPPED"] ?: 0}")
+        appendLine("Stream candidate cancellations: ${(counters["stream.probe.CANCELLED"] ?: 0) + (counters["stream.probe.TIMEOUT_CANCELLED"] ?: 0)}")
         appendLine("Stream validation HTTP 429: ${counters["stream.validation.HTTP_429"] ?: 0}")
         appendLine("Stream validation timeouts: ${counters["stream.validation.TIMEOUT"] ?: 0}")
         appendLine("Stream validation cancellations: ${(counters["stream.validation.CANCELLED"] ?: 0) + (counters["stream.validation.TIMEOUT_CANCELLED"] ?: 0)}")
@@ -238,12 +249,12 @@ internal object YouTubeDiagnostics {
         appendLine("Recent events (${events.size}/$LIMIT):")
         events.forEach { appendLine(it) }
         appendLine("Player HTTP responses are not directly observable.")
-        appendLine("A successful validation means one byte was readable with the probe client at that moment; it does not guarantee playback.")
-        appendLine("Only the first returned progressive audio source is probed; the player may select a different quality.")
+        appendLine("A successful candidate probe means one byte was readable with an initial GET at that moment; it does not guarantee playback. The client may buffer additional bytes before cancellation.")
+        appendLine("Up to three source indices are sampled without reordering; the actual player index is unknown. Group OK requires full coverage and all probes OK. PARTIAL means all sampled probes OK but incomplete coverage. MIXED is inconclusive.")
         appendLine("URL fingerprints are salted per diagnostics session; presence flags do not prove signature validity or explain HTTP 403.")
-        appendLine("Validation uses a separate HTTP client; explicit source headers are preserved, but player defaults and timing may differ.")
-        appendLine("Non-403 probe failures are inconclusive; no automatic recovery on 429, redirect, timeout, or other probe errors.")
-        appendLine("Recovery is a single ordinary re-extraction by the same extractor, and must validate successfully. Its timeout is cooperative.")
+        appendLine("Validation uses a separate HTTP client; explicit source headers are preserved, but player defaults, cache positions, ranges, protocol and timing may differ. Redirects are not followed. Transport categories never contain exception messages.")
+        appendLine("Recovery requires complete coverage and HTTP 403 on every candidate. Mixed, partial, 429, redirect, timeout and other results are inconclusive; preserve normal playback.")
+        appendLine("Recovery is a single ordinary re-extraction by the same extractor, and must validate every candidate successfully. No additional player retries. Its timeout is cooperative.")
         appendLine("A resolution recovery is not proof of playback recovery.")
         appendLine("Playback signals depend on host tracker callbacks.")
         appendLine("Nested operation counters may overlap; feed creation is not page retrieval.")

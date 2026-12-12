@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -36,35 +37,69 @@ internal class StreamValidator {
                 .retryOnConnectionFailure(false)
                 .build()
         }
-        private val allowedHost = Regex("(?:[a-z0-9-]+\\.)*googlevideo\\.com")
+
     }
 
-    private data class ProbeResult(val status: ValidationStatus, val detail: String)
+    private data class ProbeResult(val status: ValidationStatus, val detail: String, val redirect: HttpUrl? = null)
+    private data class ProbeGroup(val status: ValidationStatus, val detail: String, val statuses: Map<Int, ValidationStatus>)
 
-    suspend fun validate(media: Streamable.Media, videoId: String, extractor: String): ValidationStatus {
+    private fun safeDestination(url: HttpUrl): Boolean = isSafeCdnDestination(
+        url.scheme, url.host, url.port, url.username.isNotEmpty() || url.password.isNotEmpty())
+
+    private fun formatKey(candidate: Streamable.Source): SourceFormatKey? {
+        val source = candidate as? Streamable.Source.Http ?: return null
+        if (source.isVideo || source.isLive || source.decryption != null ||
+            source.type != Streamable.SourceType.Progressive || source.request.method != NetworkRequest.Method.GET) return null
+        val url = try { Request.Builder().url(source.request.url).build().url }
+            catch (_: IllegalArgumentException) { return null }
+        if (!safeDestination(url)) return null
+        val itag = url.queryParameter("itag")?.toIntOrNull()?.takeIf { it in 1..100000 } ?: return null
+        return SourceFormatKey(itag, source.quality, source.title)
+    }
+
+    suspend fun validate(media: Streamable.Media, videoId: String, extractor: String): Map<Int, ValidationStatus> {
         throwIfCancelled()
         val result = YouTubeDiagnostics.observe("stream.validation", videoId,
-            classify = { value: ProbeResult -> value.status.name },
-            describe = { value: ProbeResult -> value.detail }) {
-            probeCandidates(media, videoId, extractor)
+            classify = { value: ProbeGroup -> value.status.name },
+            describe = { value: ProbeGroup -> value.detail }) {
+            val server = media as? Streamable.Media.Server
+            if (server == null || server.merged) ProbeGroup(ValidationStatus.SKIPPED, "unsupported_media", emptyMap())
+            else probeCandidates(server, videoId, extractor, selectProbeIndices(server.sources.map { it.quality }), "initial_get")
         }
         throwIfCancelled()
-        return result.status
+        return result.statuses
     }
 
-    private suspend fun probeCandidates(media: Streamable.Media, videoId: String, extractor: String): ProbeResult = coroutineScope {
-        val server = media as? Streamable.Media.Server
-            ?: return@coroutineScope ProbeResult(ValidationStatus.SKIPPED, "unsupported_media")
-        if (server.merged) return@coroutineScope ProbeResult(ValidationStatus.SKIPPED, "merged_sources")
+    /** Re-probe only unique matches of explicitly rejected formats; leave all other indices unchanged. */
+    suspend fun repair(original: Streamable.Media, refreshed: Streamable.Media, rejected: Set<Int>,
+                       videoId: String, extractor: String): SourceRepair<Streamable.Media> {
+        val before = original as? Streamable.Media.Server
+        val after = refreshed as? Streamable.Media.Server
+        if (before == null || after == null || before.merged || after.merged)
+            return SourceRepair(original, rejected.size, 0)
+        val matches = matchRecoveryIndices(before.sources.map(::formatKey), after.sources.map(::formatKey), rejected)
+        if (matches.isEmpty()) return SourceRepair(original, rejected.size, 0)
+        val result = YouTubeDiagnostics.observe("stream.recovery.verify", videoId,
+            classify = { value: ProbeGroup -> aggregateProbeStatuses(matches.size, value.statuses.values.toList()).name },
+            describe = { value: ProbeGroup -> value.detail + " | targetMap=" + matches.entries.joinToString(",") { "${it.key}:${it.value}" } }) {
+            probeCandidates(after, videoId, extractor, matches.values.distinct(), "refresh_get")
+        }
+        throwIfCancelled()
+        val count = matches.values.count { result.statuses[it] == ValidationStatus.OK }
+        val merged = mergeConfirmedSources(before.sources, after.sources, matches, result.statuses)
+        return SourceRepair(before.copy(sources = merged), rejected.size, count)
+    }
+
+    private suspend fun probeCandidates(server: Streamable.Media.Server, videoId: String, extractor: String,
+                                        indices: List<Int>, profile: String): ProbeGroup = coroutineScope {
         val qualities = server.sources.map { it.quality }
-        val indices = selectProbeIndices(qualities)
         val deadline = System.nanoTime() + PROBE_MS * 1_000_000L
         val results = indices.map { index ->
             async {
                 YouTubeDiagnostics.observe("stream.probe", videoId,
                     classify = { value: ProbeResult -> value.status.name },
                     describe = { value: ProbeResult -> value.detail }) {
-                    probe(server.sources[index], extractor, index, deadline)
+                    probe(server.sources[index], extractor, index, deadline, videoId, profile)
                 }
             }
         }.awaitAll()
@@ -72,13 +107,14 @@ internal class StreamValidator {
         val statuses = results.map { it.status }
         val inventory = qualities.take(12).mapIndexed { i, q -> "$i:$q" }.joinToString(",")
         val outcomes = indices.zip(statuses).joinToString(",") { (i, status) -> "$i:${status.name}" }
-        ProbeResult(aggregateProbeStatuses(server.sources.size, statuses),
-            "extractor=$extractor | profile=initial_get | sourceCount=${server.sources.size} sampled=${indices.size}" +
+        ProbeGroup(aggregateProbeStatuses(server.sources.size, statuses),
+            "extractor=$extractor | profile=$profile | sourceCount=${server.sources.size} sampled=${indices.size}" +
                 " | qualities(index:kbps)=$inventory | outcomes=$outcomes" +
-                " | coverageComplete=${indices.size == server.sources.size}")
+                " | coverageComplete=${indices.size == server.sources.size}", indices.zip(statuses).toMap())
     }
 
-    private suspend fun probe(candidate: Streamable.Source, extractor: String, index: Int, deadline: Long): ProbeResult {
+    private suspend fun probe(candidate: Streamable.Source, extractor: String, index: Int, deadline: Long,
+                              videoId: String, profile: String): ProbeResult {
         val source = candidate as? Streamable.Source.Http
         if (source == null || source.isVideo || source.isLive ||
             source.decryption != null || source.type != Streamable.SourceType.Progressive ||
@@ -88,8 +124,7 @@ internal class StreamValidator {
         val builder = try { Request.Builder().url(source.request.url) }
             catch (_: IllegalArgumentException) { return ProbeResult(ValidationStatus.SKIPPED, "index=$index | invalid_url") }
         val base = builder.build().url
-        if (!base.isHttps || !allowedHost.matches(base.host) || base.port != 443 ||
-            base.username.isNotEmpty() || base.password.isNotEmpty()) {
+        if (!safeDestination(base)) {
             return ProbeResult(ValidationStatus.SKIPPED, "index=$index | unsupported_host")
         }
         val headerNames = source.request.headers.keys.map { it.lowercase(Locale.ROOT) }.toSet()
@@ -105,7 +140,7 @@ internal class StreamValidator {
             else -> "unknown"
         }
         // No raw URL, token, IP, cookie, header value or response body in diagnostics.
-        val detail = "extractor=$extractor | index=$index | profile=initial_get | source=${YouTubeDiagnostics.streamFingerprint(source.request.url)}" +
+        val detail = "extractor=$extractor | index=$index | profile=$profile | source=${YouTubeDiagnostics.streamFingerprint(source.request.url)}" +
             " | itag=${itag ?: "unknown"} codec=$codec kbps=${source.quality}" +
             " | cdn=${base.host} expiryRemainingSec=${expirySeconds ?: "unknown"}" +
             " | signaturePresent=${listOf("sig", "signature", "lsig").any { base.queryParameter(it) != null }}" +
@@ -125,11 +160,21 @@ internal class StreamValidator {
         // A local timeout is inconclusive; parent cancellation is never swallowed.
         val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
         if (remainingMs <= 0) return ProbeResult(ValidationStatus.TIMEOUT, "$detail | budget_exhausted")
-        return withTimeoutOrNull(remainingMs) { execute(request, detail) }
-            ?: ProbeResult(ValidationStatus.TIMEOUT, "$detail | probe_timeout")
+        return withTimeoutOrNull(remainingMs) {
+            val first = execute(request, detail, headerNames)
+            val target = first.redirect
+            if (first.status != ValidationStatus.REDIRECT || target == null || target == request.url) first
+            else YouTubeDiagnostics.observe("stream.redirect", videoId,
+                classify = { value: ProbeResult -> value.status.name },
+                describe = { value: ProbeResult -> value.detail }) {
+                // One ordinary redirect only; never modify a signed URL or forward unknown headers cross-host.
+                val redirected = request.newBuilder().url(target).build()
+                execute(redirected, "$detail | redirectFollowed=true | redirectDestination=${target.host}", headerNames)
+            }
+        } ?: ProbeResult(ValidationStatus.TIMEOUT, "$detail | probe_timeout")
     }
 
-    private suspend fun execute(request: Request, detail: String): ProbeResult =
+    private suspend fun execute(request: Request, detail: String, explicitHeaders: Set<String>): ProbeResult =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -165,13 +210,14 @@ internal class StreamValidator {
                                     }
                                     else -> ValidationStatus.HTTP_OTHER
                                 }
-                                val redirectHost = if (r.code in 300..399) {
-                                    r.header("Location")?.let { r.request.url.resolve(it) }
-                                        ?.takeIf { it.isHttps && allowedHost.matches(it.host) && it.port == 443 &&
-                                            it.username.isEmpty() && it.password.isEmpty() }?.host ?: "unreported"
-                                } else "none"
+                                val destination = if (status == ValidationStatus.REDIRECT)
+                                    r.header("Location")?.let { r.request.url.resolve(it) }?.takeIf(::safeDestination) else null
+                                val follow = destination?.takeIf {
+                                    mayFollowCdnRedirect(r.code, r.request.url.host, it.host, explicitHeaders)
+                                }
+                                val redirectHost = if (status == ValidationStatus.REDIRECT) destination?.host ?: "unreported" else "none"
                                 ProbeResult(status, "$detail | http=${r.code} contentType=$type rangeValid=$rangeValid" +
-                                    " protocol=${r.protocol} redirectHost=$redirectHost")
+                                    " protocol=${r.protocol} redirectHost=$redirectHost", follow)
                             } finally {
                                 // Stop immediately, even for an open-ended 206; never drain the body.
                                 call.cancel()

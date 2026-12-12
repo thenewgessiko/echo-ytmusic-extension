@@ -11,7 +11,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 /** The actual host source index is not exposed to the extension. Sample without reordering. */
-internal const val MAX_PROBE_SOURCES = 3
+internal const val MAX_PROBE_SOURCES = 5
 
 internal fun selectProbeIndices(qualities: List<Int>): List<Int> {
     if (qualities.isEmpty()) return emptyList()
@@ -25,7 +25,7 @@ internal fun selectProbeIndices(qualities: List<Int>): List<Int> {
     return indices.take(MAX_PROBE_SOURCES)
 }
 
-/** Never trigger refresh from a 403 on only one of several possible host choices. */
+/** Group status is for diagnostics only; recovery uses the individual outcomes. */
 internal fun aggregateProbeStatuses(totalSources: Int, statuses: List<ValidationStatus>): ValidationStatus {
     if (totalSources <= 0 || statuses.isEmpty()) return ValidationStatus.SKIPPED
     if (statuses.size != totalSources) {
@@ -56,3 +56,12 @@ internal fun transportCategory(error: IOException): String = when (error) {
     is InterruptedIOException -> "interrupted_io"
     else -> "other_io"
 }
+
+/** Restrict diagnostic redirects to ordinary GET redirects, HTTPS CDN hosts, and safe headers. */
+internal fun isSafeCdnDestination(scheme: String, host: String, port: Int, hasUserInfo: Boolean): Boolean =
+    scheme == "https" && port == 443 && !hasUserInfo &&
+        Regex("(?:[a-z0-9-]+\\.)*googlevideo\\.com").matches(host)
+
+internal fun mayFollowCdnRedirect(code: Int, fromHost: String, toHost: String, explicitHeaders: Set<String>): Boolean =
+    code in setOf(301, 302, 303, 307, 308) &&
+        (fromHost == toHost || explicitHeaders.all { it in setOf("accept", "accept-encoding", "user-agent") })

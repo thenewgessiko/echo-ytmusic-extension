@@ -6,7 +6,6 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
-import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.Assert.*
 
@@ -19,15 +18,16 @@ class StreamProbePolicyTest {
     }
     @Test fun samplesFirstAndQualityExtremesWithoutReorderingMedia() {
         val qualities = listOf(128, 160, 96, 320, 64)
-        assertEquals(listOf(0,3,4), selectProbeIndices(qualities))
+        assertEquals(listOf(0,3,4,1,2), selectProbeIndices(qualities))
         assertEquals(listOf(128,160,96,320,64), qualities)
-        assertEquals(listOf(0,1,2), selectProbeIndices(listOf(128,128,128,128)))
+        assertEquals(listOf(0,1,2,3), selectProbeIndices(listOf(128,128,128,128)))
+        assertEquals(listOf(0,5,1,2,3), selectProbeIndices(listOf(160,10,70,80,100,320)))
     }
     @Test fun allSuccessfulWithFullCoverageIsOk() {
         assertEquals(ValidationStatus.OK, aggregateProbeStatuses(2, listOf(ValidationStatus.OK, ValidationStatus.OK)))
         assertEquals(ValidationStatus.PARTIAL, aggregateProbeStatuses(4, List(3) { ValidationStatus.OK }))
     }
-    @Test fun onlyCompleteUnanimous403CanTriggerRecovery() {
+    @Test fun groupStatusStillDistinguishesCompleteAndMixed403() {
         assertEquals(ValidationStatus.HTTP_403, aggregateProbeStatuses(2, List(2) { ValidationStatus.HTTP_403 }))
         assertEquals(ValidationStatus.MIXED, aggregateProbeStatuses(4, List(3) { ValidationStatus.HTTP_403 }))
         for (status in ValidationStatus.values().filter { it != ValidationStatus.HTTP_403 }) {
@@ -35,13 +35,17 @@ class StreamProbePolicyTest {
         }
         assertEquals(ValidationStatus.SKIPPED, aggregateProbeStatuses(0, emptyList()))
     }
-    @Test fun inconclusiveGroupsDoNotRefresh() = runBlocking {
-        val statuses = listOf(ValidationStatus.MIXED, ValidationStatus.PARTIAL, ValidationStatus.IO, ValidationStatus.REDIRECT)
-        for (status in statuses) {
-            val result = validateAndRecover("original", true, true, { status },
-                { error("unexpected refresh") }, { error("unexpected window") })
-            assertEquals("original", result)
-        }
+    @Test fun redirectPolicyRejectsUntrustedHostsAndCredentials() {
+        assertTrue(isSafeCdnDestination("https", "rr1.googlevideo.com", 443, false))
+        assertFalse(isSafeCdnDestination("http", "rr1.googlevideo.com", 443, false))
+        assertFalse(isSafeCdnDestination("https", "googlevideo.com.attacker.invalid", 443, false))
+        assertFalse(isSafeCdnDestination("https", "rr1.googlevideo.com", 444, false))
+        assertFalse(isSafeCdnDestination("https", "rr1.googlevideo.com", 443, true))
+        assertTrue(mayFollowCdnRedirect(302, "a", "b", emptySet()))
+        assertTrue(mayFollowCdnRedirect(307, "a", "b", setOf("user-agent")))
+        assertFalse(mayFollowCdnRedirect(302, "a", "b", setOf("authorization")))
+        assertFalse(mayFollowCdnRedirect(302, "a", "b", setOf("cookie")))
+        assertFalse(mayFollowCdnRedirect(304, "a", "b", emptySet()))
     }
     @Test fun initialRangeSupportsOpenEndedResponses() {
         for (range in listOf("bytes 0-0/5", "bytes 0-999/1000", "bytes 0-999/*", "Bytes 0-1/5")) {

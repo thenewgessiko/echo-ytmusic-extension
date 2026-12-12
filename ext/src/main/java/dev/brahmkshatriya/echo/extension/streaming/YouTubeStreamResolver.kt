@@ -70,9 +70,15 @@ class YouTubeStreamResolver(
                 }
                 (result as? ExtractionResult.Success)?.let { ResolvedStream(it.media, initial.extractor) }
             },
+            repair = { before, after, targets ->
+                val result = validator.repair(before.media, after.media, targets, videoId, before.extractor)
+                SourceRepair(before.copy(media = result.value), result.requested, result.repaired)
+            },
             recoveryWindow = { block ->
                 YouTubeDiagnostics.observe("stream.recovery", videoId,
-                    classify = { value: ResolvedStream? -> if (value != null) "OK" else "FAILED" }) {
+                    classify = { value: SourceRepair<ResolvedStream>? -> value?.outcome ?: "FAILED" },
+                    describe = { value: SourceRepair<ResolvedStream>? ->
+                        if (value == null) "refresh_window_expired" else "requested=${value.requested} repaired=${value.repaired}" }) {
                     withTimeoutOrNull(StreamValidator.RECOVERY_MS) { block() }
                 }
             })

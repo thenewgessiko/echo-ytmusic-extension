@@ -54,7 +54,7 @@ class YouTubeDiagnosticsTest {
                 fail("Expected cancellation")
             } catch (_: CancellationException) {}
             val report = d.report(false, Locale.ENGLISH)
-            assertTrue(report.contains("Diagnostics schema: 7"))
+            assertTrue(report.contains("Diagnostics schema: 8"))
             assertTrue(report.contains("Search endpoint calls: 4"))
             assertTrue(report.contains("Search endpoint successes: 1"))
             assertTrue(report.contains("Search endpoint empty results: 1"))
@@ -115,6 +115,8 @@ class YouTubeDiagnosticsTest {
             assertTrue(report.contains("Stream candidate HTTP 403: 0"))
             assertTrue(report.contains("Stream validation mixed outcomes: 0"))
             assertTrue(report.contains("Stream recovery successes: 1"))
+            assertTrue(report.contains("Stream recovery partial repairs: 0"))
+            assertTrue(report.contains("Stream redirect follow attempts: 0"))
             assertFalse(report.contains(secret))
             assertFalse(report.contains("private-track"))
             d.configure(false); d.configure(true)

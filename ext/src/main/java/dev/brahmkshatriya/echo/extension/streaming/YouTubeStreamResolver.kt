@@ -39,6 +39,8 @@ class YouTubeStreamResolver(
         get() = settings.getString("audio_quality")?.toIntOrNull() ?: 256
 
     suspend fun resolveStreamable(videoId: String, preferVideos: Boolean): Streamable.Media {
+        val resolutionDeadline = deadlineAfterMs(System.nanoTime(), RESOLUTION_TARGET_MS)
+        var refreshDeadline = resolutionDeadline
         println("Loading streamable media for video ID: $videoId")
         
         val initial = RetryUtils.retryWithBackoff(
@@ -54,32 +56,39 @@ class YouTubeStreamResolver(
         val enabled = !preferVideos && settings.getBoolean("ytmusic_stream_validation") != false
         val recovery = settings.getBoolean("ytmusic_stream_recovery") != false
         val resolved = validateAndRecover(initial, enabled, recovery,
-            probe = { validator.validate(it.media, videoId, it.extractor) },
+            probe = { validator.validate(it.media, videoId, it.extractor, resolutionDeadline) },
             extractAgain = {
                 // Repeat the same ordinary extractor, without changing credentials or switching clients.
-                val result = YouTubeDiagnostics.observe("stream.refresh.extract", videoId,
-                    classify = { value: ExtractionResult ->
-                        if (value is ExtractionResult.Success) "OK" else "FAILED"
-                    }) {
-                    when (initial.extractor) {
-                        "newpipe" -> tryRealNewPipeExtractor(videoId, preferVideos)
-                        "ytmkt" -> tryYtmKtEndpoint(videoId, preferVideos)
-                        "youtubeApi" -> tryYouTubeMusicApi(videoId, preferVideos)
-                        else -> ExtractionResult.Failed
+                val result = withTimeoutOrNull(extractionBudgetMs(refreshDeadline)) {
+                    YouTubeDiagnostics.observe("stream.refresh.extract", videoId,
+                        classify = { value: ExtractionResult ->
+                            if (value is ExtractionResult.Success) "OK" else "FAILED"
+                        }) {
+                        when (initial.extractor) {
+                            "newpipe" -> tryRealNewPipeExtractor(videoId, preferVideos)
+                            "ytmkt" -> tryYtmKtEndpoint(videoId, preferVideos)
+                            "youtubeApi" -> tryYouTubeMusicApi(videoId, preferVideos)
+                            else -> ExtractionResult.Failed
+                        }
                     }
                 }
                 (result as? ExtractionResult.Success)?.let { ResolvedStream(it.media, initial.extractor) }
             },
             repair = { before, after, targets ->
-                val result = validator.repair(before.media, after.media, targets, videoId, before.extractor)
+                val result = validator.repair(before.media, after.media, targets, videoId, before.extractor, refreshDeadline)
                 SourceRepair(before.copy(media = result.value), result.requested, result.repaired)
             },
             recoveryWindow = { block ->
+                refreshDeadline = recoveryDeadline(resolutionDeadline, System.nanoTime())
+                val available = remainingBudgetMs(refreshDeadline)
                 YouTubeDiagnostics.observe("stream.recovery", videoId,
-                    classify = { value: SourceRepair<ResolvedStream>? -> value?.outcome ?: "FAILED" },
+                    classify = { value: SourceRepair<ResolvedStream>? -> value?.outcome ?: "BUDGET_SKIPPED" },
                     describe = { value: SourceRepair<ResolvedStream>? ->
-                        if (value == null) "refresh_window_expired" else "requested=${value.requested} repaired=${value.repaired}" }) {
-                    withTimeoutOrNull(StreamValidator.RECOVERY_MS) { block() }
+                        "budgetMs=$available remainingMs=${remainingBudgetMs(refreshDeadline)} | " +
+                            (if (value == null) "insufficient_budget" else "requested=${value.requested} repaired=${value.repaired}") }) {
+                    // The extraction has its own cutoff; verification returns completed probes at
+                    // its soft deadline instead of cancelling the entire recovery result.
+                    if (available <= VERIFY_RESERVE_MS) null else block()
                 }
             })
         return resolved.media

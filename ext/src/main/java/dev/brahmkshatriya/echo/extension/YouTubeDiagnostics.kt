@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.8"
+    private const val VERSION = "v1.0.0-dev.9"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -176,7 +176,7 @@ internal object YouTubeDiagnostics {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 8")
+        appendLine("Diagnostics schema: 9")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
@@ -184,7 +184,7 @@ internal object YouTubeDiagnostics {
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Validation: ${if (validationEnabled) "enabled" else "disabled"}")
         appendLine("Smart Stream Recovery: ${if (!validationEnabled) "inactive (validation disabled)" else if (recoveryEnabled) "enabled" else "disabled"}")
-        appendLine("Stream validation policy: up to 5 source indices (first/highest/lowest, then fill); initial GET without injected Range; shared 1000ms cooperative probe budget per group; one safe HTTPS CDN redirect; 3500ms cooperative refresh window")
+        appendLine("Stream validation policy: up to 5 source indices (first/highest/lowest, then fill; priority scheduling); initial GET without injected Range; 1000ms shared probe budget; one safe HTTPS CDN redirect; 5900ms soft resolution target; 3500ms maximum recovery window; 250ms reserved for verification; up to 3 concurrent recovery probes; 100ms grace after priority confirmation")
         appendLine("Stream validation requests: ${counters["stream.validation.started"] ?: 0}")
         appendLine("Stream validation successes: ${counters["stream.validation.OK"] ?: 0}")
         appendLine("Stream validation HTTP 403: ${counters["stream.validation.HTTP_403"] ?: 0}")
@@ -205,6 +205,7 @@ internal object YouTubeDiagnostics {
         appendLine("Stream recovery attempts: ${counters["stream.recovery.started"] ?: 0}")
         appendLine("Stream recovery successes: ${counters["stream.recovery.OK"] ?: 0}")
         appendLine("Stream recovery partial repairs: ${counters["stream.recovery.PARTIAL"] ?: 0}")
+        appendLine("Stream recovery budget skips: ${counters["stream.recovery.BUDGET_SKIPPED"] ?: 0}")
         appendLine("Stream redirect follow attempts: ${counters["stream.redirect.started"] ?: 0}")
         appendLine("Stream redirect follow successes: ${counters["stream.redirect.OK"] ?: 0}")
         appendLine("Stream redirect follow HTTP 403: ${counters["stream.redirect.HTTP_403"] ?: 0}")
@@ -259,7 +260,7 @@ internal object YouTubeDiagnostics {
         appendLine("URL fingerprints are salted per diagnostics session; presence flags do not prove signature validity or explain HTTP 403.")
         appendLine("Validation uses a separate HTTP client; explicit source headers are preserved, but player defaults, cache positions, ranges, protocol and timing may differ. At most one ordinary HTTPS googlevideo.com redirect is followed within the same probe budget; unknown or sensitive explicit headers are never forwarded cross-host. Transport categories never contain exception messages.")
         appendLine("Recovery is eligible on any observed candidate HTTP 403, including mixed or incomplete groups. 429, redirect, timeout and other results alone do not trigger recovery.")
-        appendLine("Recovery is one ordinary re-extraction by the same extractor. Only uniquely matching formats (itag, quality, title) with a successful fresh probe replace their original indices. All other sources stay unchanged; an unconfirmed repair preserves the original and normal host handling. No additional player retries. Its timeout is cooperative.")
+        appendLine("Recovery is one ordinary re-extraction by the same extractor, constrained by a soft resolution target measured from resolver entry. Only uniquely matching formats (itag, quality, title) with a successful fresh probe replace their original indices. Verification retains completed results at its own cutoff and may stop pending probes after priority confirmation. NOT_COMPLETED and intentional probe cancellation do not prove failure. All other sources stay unchanged; no additional player retries. Caller cancellation still propagates. Deadlines are cooperative and do not guarantee the host budget.")
         appendLine("A resolution recovery is not proof of playback recovery.")
         appendLine("Playback signals depend on host tracker callbacks.")
         appendLine("Nested operation counters may overlap; feed creation is not page retrieval.")

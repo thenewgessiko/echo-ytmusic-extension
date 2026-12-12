@@ -50,9 +50,28 @@ class StartupWarmupTest {
         val first = warmup.start(true) { entered.complete(Unit); awaitCancellation() }!!
         entered.await()
         warmup.cancel()
+        assertEquals(Status.CANCELLED, warmup.snapshot.status)
+        assertNotNull(warmup.snapshot.durationMs)
         first.join()
         assertEquals(Status.CANCELLED, warmup.snapshot.status)
         assertTrue(first.isCancelled)
+    }
+
+    @Test fun cancellationBeforeDispatchDoesNotRunPreparation() = runBlocking {
+        val pending = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val dispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { pending.add(block) }
+        }
+        val warmup = StartupWarmup(dispatcher)
+        val calls = AtomicInteger()
+        val task = warmup.start(true) { calls.incrementAndGet() }!!
+        warmup.cancel()
+        assertEquals(Status.CANCELLED, warmup.snapshot.status)
+        while (true) { (pending.poll() ?: break).run() }
+        kotlinx.coroutines.withTimeout(1000) { task.join() }
+        assertEquals(0, calls.get())
+        assertTrue(task.isCancelled)
+        assertEquals(Status.CANCELLED, warmup.snapshot.status)
     }
 
     @Test fun instancesAreIndependent() = runBlocking {

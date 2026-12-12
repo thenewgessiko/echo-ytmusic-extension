@@ -25,7 +25,6 @@ import kotlin.coroutines.resume
 internal class StreamValidator {
     companion object {
         const val PROBE_MS = 1000L
-        const val RECOVERY_MS = 3500L
         private val client by lazy {
             OkHttpClient.Builder()
                 .callTimeout(PROBE_MS, TimeUnit.MILLISECONDS)
@@ -57,14 +56,16 @@ internal class StreamValidator {
         return SourceFormatKey(itag, source.quality, source.title)
     }
 
-    suspend fun validate(media: Streamable.Media, videoId: String, extractor: String): Map<Int, ValidationStatus> {
+    suspend fun validate(media: Streamable.Media, videoId: String, extractor: String,
+                         resolutionDeadline: Long): Map<Int, ValidationStatus> {
         throwIfCancelled()
         val result = YouTubeDiagnostics.observe("stream.validation", videoId,
             classify = { value: ProbeGroup -> value.status.name },
             describe = { value: ProbeGroup -> value.detail }) {
             val server = media as? Streamable.Media.Server
             if (server == null || server.merged) ProbeGroup(ValidationStatus.SKIPPED, "unsupported_media", emptyMap())
-            else probeCandidates(server, videoId, extractor, selectProbeIndices(server.sources.map { it.quality }), "initial_get")
+            else probeCandidates(server, videoId, extractor, selectProbeIndices(server.sources.map { it.quality }),
+                "initial_get", resolutionDeadline)
         }
         throwIfCancelled()
         return result.statuses
@@ -72,7 +73,7 @@ internal class StreamValidator {
 
     /** Re-probe only unique matches of explicitly rejected formats; leave all other indices unchanged. */
     suspend fun repair(original: Streamable.Media, refreshed: Streamable.Media, rejected: Set<Int>,
-                       videoId: String, extractor: String): SourceRepair<Streamable.Media> {
+                       videoId: String, extractor: String, deadline: Long): SourceRepair<Streamable.Media> {
         val before = original as? Streamable.Media.Server
         val after = refreshed as? Streamable.Media.Server
         if (before == null || after == null || before.merged || after.merged)
@@ -82,7 +83,10 @@ internal class StreamValidator {
         val result = YouTubeDiagnostics.observe("stream.recovery.verify", videoId,
             classify = { value: ProbeGroup -> aggregateProbeStatuses(matches.size, value.statuses.values.toList()).name },
             describe = { value: ProbeGroup -> value.detail + " | targetMap=" + matches.entries.joinToString(",") { "${it.key}:${it.value}" } }) {
-            probeCandidates(after, videoId, extractor, matches.values.distinct(), "refresh_get")
+            val ordered = prioritizeProbeIndices(matches.keys.toList(), before.sources.map { it.quality })
+                .mapNotNull { matches[it] }
+            probeCandidates(after, videoId, extractor, ordered, "refresh_get",
+                deadline - RETURN_RESERVE_MS * 1_000_000L, ordered.firstOrNull())
         }
         throwIfCancelled()
         val count = matches.values.count { result.statuses[it] == ValidationStatus.OK }
@@ -91,26 +95,31 @@ internal class StreamValidator {
     }
 
     private suspend fun probeCandidates(server: Streamable.Media.Server, videoId: String, extractor: String,
-                                        indices: List<Int>, profile: String): ProbeGroup = coroutineScope {
+                                        indices: List<Int>, profile: String, phaseDeadline: Long,
+                                        priorityIndex: Int? = null): ProbeGroup = coroutineScope {
         val qualities = server.sources.map { it.quality }
-        val deadline = System.nanoTime() + PROBE_MS * 1_000_000L
-        val results = indices.map { index ->
-            async {
-                YouTubeDiagnostics.observe("stream.probe", videoId,
-                    classify = { value: ProbeResult -> value.status.name },
-                    describe = { value: ProbeResult -> value.detail }) {
-                    probe(server.sources[index], extractor, index, deadline, videoId, profile)
-                }
-            }
-        }.awaitAll()
+        val ordered = if (profile == "refresh_get") indices.distinct() else prioritizeProbeIndices(indices, qualities)
+        val deadline = minOf(phaseDeadline, deadlineAfterMs(System.nanoTime(), PROBE_MS))
+        suspend fun runProbe(index: Int): ProbeResult = YouTubeDiagnostics.observe("stream.probe", videoId,
+            classify = { value: ProbeResult -> value.status.name },
+            describe = { value: ProbeResult -> value.detail }) {
+            probe(server.sources[index], extractor, index, deadline, videoId, profile)
+        }
+        val collected = if (profile == "refresh_get") {
+            collectRecoveryProbes(ordered, deadline, priorityIndex, { it.status == ValidationStatus.OK }, ::runProbe)
+        } else {
+            val results = ordered.map { index -> async { index to runProbe(index) } }.awaitAll().toMap()
+            CollectedProbes(results, "complete")
+        }
         throwIfCancelled()
-        val statuses = results.map { it.status }
+        val statuses = collected.results.mapValues { it.value.status }
         val inventory = qualities.take(12).mapIndexed { i, q -> "$i:$q" }.joinToString(",")
-        val outcomes = indices.zip(statuses).joinToString(",") { (i, status) -> "$i:${status.name}" }
-        ProbeGroup(aggregateProbeStatuses(server.sources.size, statuses),
-            "extractor=$extractor | profile=$profile | sourceCount=${server.sources.size} sampled=${indices.size}" +
+        val outcomes = ordered.joinToString(",") { i -> "$i:${statuses[i]?.name ?: "NOT_COMPLETED"}" }
+        ProbeGroup(aggregateProbeStatuses(server.sources.size, statuses.values.toList()),
+            "extractor=$extractor | profile=$profile | sourceCount=${server.sources.size} sampled=${ordered.size}" +
                 " | qualities(index:kbps)=$inventory | outcomes=$outcomes" +
-                " | coverageComplete=${indices.size == server.sources.size}", indices.zip(statuses).toMap())
+                " | completed=${statuses.size} | coverageComplete=${statuses.size == server.sources.size}" +
+                " | stop=${collected.stop}" + (priorityIndex?.let { " | priorityIndex=$it" } ?: ""), statuses)
     }
 
     private suspend fun probe(candidate: Streamable.Source, extractor: String, index: Int, deadline: Long,

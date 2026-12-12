@@ -18,6 +18,7 @@ internal class StartupWarmup(private val dispatcher: CoroutineDispatcher = Dispa
     @Volatile var snapshot = Snapshot()
         private set
     private var job: Job? = null
+    private var startedNanos: Long? = null
 
     @Synchronized fun start(enabled: Boolean, prepare: suspend () -> Unit): Job? {
         if (snapshot.status != Status.NOT_STARTED) return job
@@ -26,6 +27,7 @@ internal class StartupWarmup(private val dispatcher: CoroutineDispatcher = Dispa
             return null
         }
         val started = System.nanoTime()
+        startedNanos = started
         snapshot = Snapshot(Status.RUNNING)
         // Catch ordinary preparation errors: normal lazy playback remains the fallback.
         val task = CoroutineScope(dispatcher).launch(start = CoroutineStart.LAZY) {
@@ -35,6 +37,7 @@ internal class StartupWarmup(private val dispatcher: CoroutineDispatcher = Dispa
                 currentCoroutineContext().ensureActive()
                 finish(Status.READY, started)
             } catch (e: CancellationException) {
+                finish(Status.CANCELLED, started)
                 throw e
             } catch (_: Exception) {
                 finish(Status.FAILED, started)
@@ -59,6 +62,8 @@ internal class StartupWarmup(private val dispatcher: CoroutineDispatcher = Dispa
     }
 
     @Synchronized fun cancel() {
+        // Publish the cancellation before job completion can wake joiners.
+        startedNanos?.let { finish(Status.CANCELLED, it) }
         job?.cancel()
     }
 }

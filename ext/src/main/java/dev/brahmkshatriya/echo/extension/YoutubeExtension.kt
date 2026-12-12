@@ -60,6 +60,7 @@ import dev.brahmkshatriya.echo.extension.endpoints.EchoArtistMoreEndpoint
 import dev.brahmkshatriya.echo.extension.endpoints.GoogleAccountResponse
 import dev.brahmkshatriya.echo.extension.utils.CookieParser
 import dev.brahmkshatriya.echo.extension.providers.ExtensionComponents
+import dev.brahmkshatriya.echo.extension.utils.StartupWarmup
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiAuthenticationState
 import dev.toastbits.ytmkt.model.external.PlaylistEditor
@@ -106,6 +107,9 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
     protected open suspend fun exportDiagnosticReport(report: String): String? = null
     @Volatile private var diagnosticStatus: String? = null
 
+    private fun warmupSnapshot(): StartupWarmup.Snapshot =
+        if (::components.isInitialized) components.startupWarmup.snapshot else StartupWarmup.Snapshot()
+
     private fun syncDiagnostics() {
         if (::settings.isInitialized) {
             YouTubeDiagnostics.configure(settings.getBoolean("ytmusic_diagnostics") == true)
@@ -115,7 +119,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
     private suspend fun runDiagnosticAction(export: Boolean) {
         syncDiagnostics()
         val locale = diagnosticLocale()
-        val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale)
+        val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot())
         if (report.isBlank()) {
             diagnosticStatus = YouTubeLocalization.text("disabled", locale)
             return
@@ -137,6 +141,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
         ExtensionText.fallbackLocale = locale
         fun t(key: String) = YouTubeLocalization.text(key, locale)
         val general = listOf<Setting>(
+        SettingSwitch(t("startupWarmup"), "ytmusic_startup_warmup", t("startupWarmupHelp"), true),
         SettingSwitch(
             ExtensionText.get("providers.high_thumbnail_quality_366638", "High Thumbnail Quality"),
             "high_quality",
@@ -170,7 +175,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
             SettingSwitch(t("diagnostics"), "ytmusic_diagnostics", t("diagHelp"), false)
         )
         if (::settings.isInitialized && settings.getBoolean("ytmusic_diagnostics") == true) {
-            val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale)
+            val report = YouTubeDiagnostics.report(api.user_auth_state != null, locale, warmupSnapshot())
             settings.putString("ytmusic_diagnostic_report", report)
             developer.add(SettingTextInput(t("report"), "ytmusic_diagnostic_report", diagnosticStatus ?: t("reportHelp"), report))
             developer.add(SettingOnClick(t("copy"), "ytmusic_copy_diagnostic_report", t("copyHelp")) { runDiagnosticAction(false) })
@@ -186,10 +191,19 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
     }
 
     private lateinit var settings: Settings
-    override fun setSettings(settings: Settings) {
+    @Synchronized override fun setSettings(settings: Settings) {
+        if (::components.isInitialized && this.settings === settings) {
+            syncDiagnostics()
+            return
+        }
+        if (::components.isInitialized) components.startupWarmup.cancel()
         this.settings = settings
         syncDiagnostics()
-        components = ExtensionComponents(api, settings, json)
+        val next = ExtensionComponents(api, settings, json)
+        components = next
+        next.startupWarmup.start(settings.getBoolean("ytmusic_startup_warmup") != false) {
+            YouTubeDiagnostics.observe("startup.warmup") { next.prepareStartup() }
+        }
     }
 
     val api = YoutubeiApi(
@@ -198,7 +212,7 @@ open class YoutubeExtension : ExtensionClient, HomeFeedClient, TrackClient, Sear
 
     private val language = ENGLISH
     
-    private lateinit var components: ExtensionComponents
+    @Volatile private lateinit var components: ExtensionComponents
     
     private val artistEndPoint by lazy { components.artistEndpoint }
     private val artistMoreEndpoint by lazy { components.artistMoreEndpoint }

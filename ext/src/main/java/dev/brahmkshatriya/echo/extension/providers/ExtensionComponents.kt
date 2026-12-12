@@ -16,6 +16,9 @@ import dev.brahmkshatriya.echo.extension.providers.social.LikeManager
 import dev.brahmkshatriya.echo.extension.providers.social.ShareManager
 import dev.brahmkshatriya.echo.extension.search.YouTubeSearchService
 import dev.brahmkshatriya.echo.extension.streaming.YouTubeStreamResolver
+import dev.brahmkshatriya.echo.extension.utils.StartupWarmup
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 import dev.toastbits.ytmkt.model.external.ThumbnailProvider
 import kotlinx.serialization.json.Json
@@ -27,6 +30,21 @@ class ExtensionComponents(
     private val settings: Settings,
     private val json: Json
 ) {
+    internal val startupWarmup = StartupWarmup()
+
+    // Only local initialization. No searches, visitor requests or stream extraction.
+    internal suspend fun prepareStartup() {
+        currentCoroutineContext().ensureActive()
+        api.client
+        api.Search
+        searchService
+        searchFeedProvider
+        currentCoroutineContext().ensureActive()
+        trackLoader
+        streamResolver.prepareStartup()
+        currentCoroutineContext().ensureActive()
+    }
+
     //Core Settings
     
     val thumbnailQuality: ThumbnailProvider.Quality

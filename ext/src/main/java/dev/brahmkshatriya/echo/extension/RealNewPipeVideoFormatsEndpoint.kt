@@ -82,6 +82,12 @@ class RealNewPipeVideoFormatsEndpoint {
         }
     }
 
+    // Same initialization path used by playback; deliberately no HTTP calls.
+    internal fun prepareStartup() {
+        ensureInitialized()
+        httpClient
+    }
+
     suspend fun getSeparateStreams(
         videoId: String,
         maxQuality: Int? = null

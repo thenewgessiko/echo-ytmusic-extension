@@ -354,7 +354,27 @@ internal object YouTubeLocalization {
             else -> null
         }
     }
+    private val warmupLabels = mapOf(
+        "en" to listOf("Smart Startup Warmup", "Prepare local components when the extension loads. No automatic searches or audio requests. Restart Echo to apply."),
+        "it" to listOf("Smart Startup Warmup", "Prepara i componenti locali al caricamento dell’estensione. Nessuna ricerca o richiesta audio automatica. Riavvia Echo per applicare."),
+        "fr" to listOf("Préparation intelligente au démarrage", "Prépare les composants locaux au chargement de l’extension. Aucune recherche ni requête audio automatique. Redémarrez Echo pour appliquer."),
+        "es" to listOf("Preparación inteligente al inicio", "Prepara los componentes locales al cargar la extensión. Sin búsquedas ni solicitudes de audio automáticas. Reinicia Echo para aplicar."),
+        "de" to listOf("Intelligente Startvorbereitung", "Bereitet lokale Komponenten beim Laden der Erweiterung vor. Keine automatischen Suchen oder Audioanfragen. Echo zum Anwenden neu starten."),
+        "pt" to listOf("Preparação inteligente na inicialização", "Prepara componentes locais ao carregar a extensão. Sem pesquisas ou pedidos de áudio automáticos. Reinicie o Echo para aplicar."),
+        "ru" to listOf("Умная подготовка при запуске", "Подготавливает локальные компоненты при загрузке расширения. Без автоматического поиска и аудиозапросов. Перезапустите Echo для применения."),
+        "pl" to listOf("Inteligentne przygotowanie przy starcie", "Przygotowuje lokalne komponenty podczas ładowania rozszerzenia. Bez automatycznych wyszukiwań ani żądań audio. Uruchom ponownie Echo, aby zastosować."),
+        "tr" to listOf("Akıllı başlangıç hazırlığı", "Uzantı yüklenirken yerel bileşenleri hazırlar. Otomatik arama veya ses isteği yoktur. Uygulamak için Echo’yu yeniden başlatın."),
+        "ja" to listOf("スマート起動準備", "拡張機能の読み込み時にローカルコンポーネントを準備します。自動検索や音声リクエストは行いません。適用するには Echo を再起動してください。"),
+        "zh" to listOf("智能启动预热", "加载扩展时准备本地组件。不自动搜索或请求音频。重启 Echo 以应用。"),
+        "ko" to listOf("스마트 시작 준비", "확장 프로그램을 불러올 때 로컬 구성 요소를 준비합니다. 자동 검색이나 오디오 요청은 없습니다. 적용하려면 Echo를 다시 시작하세요."),
+        "ar" to listOf("تهيئة ذكية عند البدء", "يجهّز المكونات المحلية عند تحميل الإضافة. دون عمليات بحث أو طلبات صوت تلقائية. أعد تشغيل Echo للتطبيق.")
+    )
+
     fun text(key: String, locale: Locale): String {
+        if (key == "startupWarmup" || key == "startupWarmupHelp") {
+            val values = warmupLabels[locale.language.lowercase(Locale.ROOT)] ?: warmupLabels.getValue("en")
+            return values[if (key == "startupWarmup") 0 else 1]
+        }
         val i = keys.indexOf(key)
         if (i < 0) return key
         return (labels[locale.language.lowercase(Locale.ROOT)] ?: labels.getValue("en"))[i]

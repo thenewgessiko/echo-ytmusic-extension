@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** Session-only, bounded, privacy-safe diagnostics. Never retains raw errors or URLs. */
 internal object YouTubeDiagnostics {
-    private const val VERSION = "v1.0.0-dev.4"
+    private const val VERSION = "v1.0.0-dev.5"
     private const val LIMIT = 200
     private const val TRACK_LIMIT = 256
     @Volatile private var enabled = false
@@ -159,11 +159,14 @@ internal object YouTubeDiagnostics {
         count(if (playing) "player.playing" else "player.notPlaying")
         event("[${if (playing) "PLAYING" else "NOT_PLAYING"}] player.signal | track#$n")
     }
-    @Synchronized fun report(signedIn: Boolean, locale: Locale): String = buildString {
+    @Synchronized fun report(signedIn: Boolean, locale: Locale,
+        warmup: dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot =
+            dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot()
+    ): String = buildString {
         if (!enabled) return@buildString
         appendLine("YouTube Music Diagnostic Report")
         appendLine("Version: $VERSION")
-        appendLine("Diagnostics schema: 4")
+        appendLine("Diagnostics schema: 5")
         appendLine("Session start epoch ms: $startEpochMs")
         appendLine("Session seconds: ${elapsed()}")
         appendLine("Locale: ${locale.toLanguageTag()}")
@@ -171,6 +174,9 @@ internal object YouTubeDiagnostics {
         appendLine("Diagnostic Mode: enabled")
         appendLine("Smart Stream Recovery: not implemented")
         appendLine("Smart Cancellation Handling: enabled")
+        appendLine("Smart Startup Warmup: ${warmup.status.name}")
+        appendLine("Startup warmup duration ms: ${warmup.durationMs?.toString() ?: "n/a"}")
+        appendLine("Startup warmup policy: local initialization only; no prefetch")
         appendLine("Smart Search Cache: enabled")
         appendLine("Search cache policy: 64 entries / 1200 items / 32 shared flights; TTL 90s / empty 10s")
         appendLine("Search cache hits: ${counters["search.cache.HIT"] ?: 0}")
@@ -220,5 +226,6 @@ internal object YouTubeDiagnostics {
         appendLine("Search API counters describe actual remote calls, not cached results or shared consumers.")
         appendLine("A cancelled consumer may leave a shared call running for other consumers.")
         appendLine("Cache counters are session-local; completed cache entries may predate diagnostics activation.")
+        appendLine("Startup warmup state is per component instance; duration includes scheduling and is not measured playback savings.")
     }
 }

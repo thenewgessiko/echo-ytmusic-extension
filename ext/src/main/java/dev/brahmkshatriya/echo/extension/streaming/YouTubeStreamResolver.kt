@@ -20,6 +20,10 @@ class YouTubeStreamResolver(
 ) {
     private val realNewPipeEndpoint by lazy { RealNewPipeVideoFormatsEndpoint() }
     private fun getRealNewPipe() = realNewPipeEndpoint
+
+    internal fun prepareStartup() {
+        realNewPipeEndpoint.prepareStartup()
+    }
     
     private val ytmKtEndpoint by lazy {
         dev.brahmkshatriya.echo.extension.YtmKtVideoFormatsEndpoint(api)

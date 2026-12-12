@@ -54,7 +54,7 @@ class YouTubeDiagnosticsTest {
                 fail("Expected cancellation")
             } catch (_: CancellationException) {}
             val report = d.report(false, Locale.ENGLISH)
-            assertTrue(report.contains("Diagnostics schema: 4"))
+            assertTrue(report.contains("Diagnostics schema: 5"))
             assertTrue(report.contains("Search endpoint calls: 4"))
             assertTrue(report.contains("Search endpoint successes: 1"))
             assertTrue(report.contains("Search endpoint empty results: 1"))
@@ -88,7 +88,22 @@ class YouTubeDiagnosticsTest {
         } finally { d.configure(false) }
     }
 
+    @Test fun startupWarmupReport() {
+        val d = YouTubeDiagnostics
+        d.configure(false); d.configure(true)
+        try {
+            val report = d.report(false, Locale.ENGLISH,
+                dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Snapshot(
+                    dev.brahmkshatriya.echo.extension.utils.StartupWarmup.Status.READY, 42L))
+            assertTrue(report.contains("Smart Startup Warmup: READY"))
+            assertTrue(report.contains("Startup warmup duration ms: 42"))
+        } finally { d.configure(false) }
+    }
+
     @Test fun localSettingsFallback() {
+        assertEquals("Smart Startup Warmup", YouTubeLocalization.text("startupWarmup", Locale.ITALIAN))
+        assertTrue(YouTubeLocalization.text("startupWarmupHelp", Locale.ITALIAN).contains("Riavvia Echo"))
+        assertTrue(YouTubeLocalization.text("startupWarmupHelp", Locale("xx")).contains("Restart Echo"))
         assertEquals("Sviluppatore", YouTubeLocalization.text("developer", Locale.ITALIAN))
         assertEquals("Qualità audio", YouTubeLocalization.originalSetting("providers.audio_quality_25b5fc", Locale.ITALIAN))
         assertEquals("音質", YouTubeLocalization.originalSetting("providers.audio_quality_25b5fc", Locale.JAPANESE))

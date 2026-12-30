@@ -13,6 +13,7 @@ import dev.brahmkshatriya.echo.common.models.Radio
 import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.extension.ModelTypeHelper
+import dev.brahmkshatriya.echo.extension.endpoints.EchoSongRadioEndpoint
 import dev.brahmkshatriya.echo.extension.toTrack
 import dev.toastbits.ytmkt.impl.youtubei.YoutubeiApi
 import dev.toastbits.ytmkt.model.external.ThumbnailProvider
@@ -28,6 +29,8 @@ class RadioGenerator(
     private val trackCache: MutableMap<String, PagedData<Track>>,
     private val playlistEndpoint: dev.brahmkshatriya.echo.extension.endpoints.EchoPlaylistEndpoint? = null
 ) {
+    private val songRadioEndpoint = EchoSongRadioEndpoint(api)
+
     suspend fun generateRadio(item: EchoMediaItem, context: EchoMediaItem? = null): Radio {
         return when (item) {
             is Track -> generateFromTrack(item, context)
@@ -41,7 +44,7 @@ class RadioGenerator(
     private suspend fun generateFromTrack(track: Track, context: EchoMediaItem?): Radio {
         val id = "radio_${track.id}"
         val cont = context?.extras?.get("cont")
-        val result = api.SongRadio.getSongRadio(track.id, cont).getOrThrow()
+        val result = songRadioEndpoint.getSongRadio(track.id, cont).getOrThrow()
         val tracks = result.items.map { song: dev.toastbits.ytmkt.model.external.mediaitem.YtmSong -> 
             song.toTrack(thumbnailQuality)
         }
